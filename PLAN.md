@@ -289,7 +289,25 @@ not a prose description. Enumerate `soundMap` at startup. Prevention beats the r
 
 ## 6. Phases
 
-**Status as of 2026-08-28: Phases 0, 1, 2 complete. Phase 3 is next.**
+**Status as of 2026-08-28: Phases 0-4 complete. Phase 5 (Bruce listening + tuning) is all that remains.**
+Suite: 127 passed / 3 skipped / 0 failed. Read path, archive leaderboard, marginals, cost meter and
+blind mode are in. Restart-persistence verified against a real on-disk DB: the archive rebuilds from
+the raw event log, as decision #8 intended.
+**Schema changes need a migration.** `CREATE TABLE IF NOT EXISTS` is a no-op on an existing table, so
+adding a column to SCHEMA does nothing to a real DB and the first query naming it crashes the server
+at startup. `:memory:` test DBs are always fresh and never catch this. See `migrate()` in
+`server/db.js`; add a line there for every future column.
+Phase 3 confirmed by ear under real load: the loop runs continuously and swaps are seamless with
+real LLM latency, JSON parsing, and DB writes on the main thread every section. **§1.1's open risk
+is resolved in practice** — the pattern-expressed-swap fallback was not needed.
+First listening session findings (2026-08-28), both for Phase 5 tuning:
+- Most sections were skipped (6,7,8,9 skipped; one upvote). Uniformly negative fitness gives
+  selection nothing to climb — this is the cold-start risk of decision #13, and it points at the
+  seed genomes and render quality rather than at the GA.
+- **The gene→effect mapping looks miscalibrated.** `grit=0.9` rendered as `.distort(0.72).crush(6)`,
+  which is close to unlistenable. If most of a gene's range renders as noise, the gene is
+  effectively lost — mutations along it get skipped for non-musical reasons. Fix this in the prompt
+  / cheat sheet (gene value → effect intensity guidance), not in the GA.
 Suite: 104 passed / 3 skipped (all three opt-in live checks) / 0 failed. Cost model **verified live**
 against the production vendored prefix: 5,015 cache-write then 5,015 cache-read, prefix measured at
 5,021 tokens, ~$0.0036/section (~21¢/hour) — matching the §5 prediction.

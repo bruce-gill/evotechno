@@ -24,6 +24,17 @@ export default defineConfig({
       '@kabelsalat/web': kabelsalatWebEsm,
     },
   },
+  // Phase 3: the browser app calls the Node render/persistence server (server/index.js,
+  // `npm run server`, default port 3001) at relative paths like `/api/render`. Proxying here
+  // means `npm run dev` (the Vite dev server, default port 5173) can be opened directly with no
+  // CORS setup and no hardcoded port in client code. Production/deploy is out of scope for v1
+  // (PLAN.md "No auth, no deploy, no multi-user in v1") — this proxy is dev-only, same as Vite's
+  // own dev server is.
+  server: {
+    proxy: {
+      '/api': 'http://localhost:3001',
+    },
+  },
   test: {
     environment: 'node',
     // Without this, Vitest externalizes node_modules deps and loads them

@@ -3,6 +3,8 @@ dist/
 .env
 .env.*
 !.env.example
+# SQLite in WAL mode also creates -shm and -wal sidecars; `*.sqlite` does not match them.
 *.sqlite
-*.sqlite-journal
+*.sqlite-*
+data/
 .DS_Store

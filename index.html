@@ -2,12 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <title>evotechno — Phase 0 spike</title>
+    <title>evotechno</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <style>
       body {
         font-family: system-ui, sans-serif;
-        max-width: 640px;
+        max-width: 720px;
         margin: 3rem auto;
         padding: 0 1rem;
         line-height: 1.5;
@@ -16,12 +16,14 @@
       }
       h1 { font-size: 1.25rem; }
       button {
-        font-size: 1rem;
-        padding: 0.6rem 1.2rem;
+        font-size: 1.1rem;
+        padding: 0.6rem 1.4rem;
         margin: 0.4rem 0.4rem 0.4rem 0;
         cursor: pointer;
       }
       button:disabled { cursor: not-allowed; opacity: 0.5; }
+      #upvoteBtn { background: #1a5; color: #fff; border: none; border-radius: 4px; }
+      #skipBtn { background: #a33; color: #fff; border: none; border-radius: 4px; }
       #status {
         white-space: pre-wrap;
         background: #000;
@@ -29,11 +31,11 @@
         padding: 0.75rem;
         border-radius: 4px;
         font-family: ui-monospace, monospace;
-        font-size: 0.85rem;
-        max-height: 40vh;
+        font-size: 0.8rem;
+        max-height: 30vh;
         overflow-y: auto;
       }
-      .pattern-box {
+      #nowPlaying {
         background: #1c1c1c;
         border-radius: 4px;
         padding: 0.6rem 0.8rem;
@@ -42,51 +44,42 @@
         font-size: 0.8rem;
         white-space: pre-wrap;
       }
+      kbd {
+        background: #333;
+        border-radius: 3px;
+        padding: 0.1rem 0.4rem;
+        font-family: ui-monospace, monospace;
+      }
     </style>
   </head>
   <body>
-    <h1>evotechno — Phase 0 spike</h1>
-    <p>
-      Proving/disproving: seamless bar-boundary pattern swap (🎧) and bpm ramp
-      across that swap (🎧). See PHASE0-FINDINGS.md for what to listen for.
+    <h1>evotechno</h1>
+    <p style="font-size:.85rem;color:#aaa">
+      Phase 3: minimal, ugly UI — the loop is what matters here. Requires the render/persistence
+      server running separately: <code>npm run server</code> (in another terminal) before clicking
+      Start.
     </p>
 
-    <div class="pattern-box"><strong>Pattern A:</strong> <span id="patternACode"></span></div>
-    <div class="pattern-box"><strong>Pattern B:</strong> <span id="patternBCode"></span></div>
-
-    <button id="startBtn">1. Start (loads samples, plays A)</button>
+    <button id="startBtn">Start</button>
+    <button id="upvoteBtn" disabled>Upvote (<kbd>↑</kbd>)</button>
+    <button id="skipBtn" disabled>Skip (<kbd>→</kbd>)</button>
     <button id="stopBtn" disabled>Stop</button>
+    <label style="margin-left: 1rem">
+      <input type="checkbox" id="blindModeToggle" />
+      Blind mode
+    </label>
 
-    <fieldset style="border:1px solid #333;border-radius:4px;margin-top:1rem">
-      <legend style="padding:0 .4rem">Swap controls</legend>
-      <p style="margin:.3rem 0 .6rem;font-size:.85rem;color:#aaa">
-        The GA only ever moves bpm by <strong>&plusmn;1&ndash;4</strong> (PLAN.md #11).
-        The 120&rarr;145 preset is a &plusmn;25 jump &mdash; ~6&times; larger than anything
-        real. Use the realistic presets to judge Q2.
-      </p>
-      <label style="font-size:.85rem">target bpm
-        <input id="targetBpm" type="number" value="124" min="60" max="200" step="1" style="width:5rem">
-      </label>
-      <label style="font-size:.85rem;margin-left:1rem">ramp ms
-        <input id="rampMs" type="number" value="2000" min="0" max="20000" step="100" style="width:6rem">
-      </label>
-      <label style="font-size:.85rem;margin-left:1rem">
-        <input id="alsoSwapPattern" type="checkbox" checked> also swap pattern
-      </label>
-      <div style="margin-top:.5rem">
-        <button id="swapBtn" disabled>Swap at next bar</button>
-      </div>
-      <div style="margin-top:.5rem;font-size:.85rem;color:#aaa">presets:</div>
-      <div>
-        <button class="preset" data-bpm="124" data-ramp="2000" data-swap="1" disabled>realistic: +4bpm, 2s ramp</button>
-        <button class="preset" data-bpm="124" data-ramp="0" data-swap="1" disabled>realistic: +4bpm, NO ramp (step)</button>
-      </div>
-      <div>
-        <button class="preset" data-bpm="120" data-ramp="0" data-swap="1" disabled>pattern only, no tempo change</button>
-        <button class="preset" data-bpm="145" data-ramp="4000" data-swap="1" disabled>original: +25bpm, 4s ramp</button>
-      </div>
-    </fieldset>
+    <h2 style="font-size:1rem">Now playing</h2>
+    <div id="nowPlaying">(not started)</div>
 
+    <h2 style="font-size:1rem">Cost & Archive</h2>
+    <div id="costMeter">(not started)</div>
+    <div id="archive" style="margin-top: 0.6rem;"></div>
+
+    <h2 style="font-size:1rem">Gene correlations (not causal selection)</h2>
+    <div id="marginals" style="margin-top: 0.6rem;"></div>
+
+    <h2 style="font-size:1rem">Log</h2>
     <div id="status">idle</div>
 
     <script type="module" src="/src/main.js"></script>

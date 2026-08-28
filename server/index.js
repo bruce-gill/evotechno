@@ -26,8 +26,12 @@ loadDotEnv(path.join(projectRoot, '.env'));
 register(new URL('./kabelsalatResolveHook.mjs', import.meta.url));
 
 const { createApp, DEFAULT_PORT } = await import('./app.js');
+const { DEFAULT_DB_PATH } = await import('./db.js');
 
-const app = await createApp();
+// createApp() defaults to an in-memory (':memory:') store so every existing test that calls it
+// with no args stays hermetic (see server/app.js). The real running server is the one place that
+// wants durable, on-disk persistence, so it opts in explicitly here.
+const app = await createApp({ dbPath: DEFAULT_DB_PATH });
 const port = Number(process.env.PORT) || DEFAULT_PORT;
 app.listen(port, () => {
   console.log(`evotechno render server listening on http://localhost:${port}`);
