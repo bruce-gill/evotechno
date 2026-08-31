@@ -3,6 +3,7 @@ import { createApp } from '../server/app.js';
 import { SEED_GENOMES } from '../src/genome/seeds.js';
 import { renderFallback } from '../src/audio/fallback.js';
 import { registerVendoredSamplesHermetically } from './helpers/hermeticSamples.js';
+import { arrangeSection } from '../src/audio/arrange.js';
 
 let server;
 let baseUrl;
@@ -12,8 +13,16 @@ let baseUrl;
 // src/llm/prompt.js's file header for why the split exists (a single call reliably produced mush
 // with no discernible beat).
 const GOOD_FOUNDATION_CODE = 'stack(s("bd*4"), s("~ cp ~ cp"))';
-const GOOD_MELODY_CODE = 'note("0 3 5 7").sound("arpy")';
-const GOOD_COMBINED_CODE = `stack(\n  ${GOOD_FOUNDATION_CODE},\n  ${GOOD_MELODY_CODE}\n)`;
+// A valid four-bar phrase: each bracketed bar is 8 steps on the 8th grid with at least two
+// rests, which is what the stage-3 melody checks now require (test/structure.test.js).
+const GOOD_MELODY_CODE =
+  'note("<[72 ~ 75 79 ~ 82 79 ~] [77 ~ 75 72 ~ 70 ~ ~] [75 ~ 79 82 ~ 84 ~ ~] [77 ~ 75 72 ~ ~ ~ ~]>").sound("arpy")';
+// Expressed through arrangeSection rather than hardcoded, so these stay assertions about the
+// retry ladder's combination step and do not have to be rewritten whenever the melody's
+// section envelope changes (test/arrange.test.js is what pins the envelope itself).
+const GOOD_COMBINED_CODE = arrangeSection(GOOD_FOUNDATION_CODE, GOOD_MELODY_CODE, {
+  barCount: 32,
+});
 const USAGE_STUB = { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
 
 beforeAll(async () => {

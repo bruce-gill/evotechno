@@ -6,6 +6,7 @@ import { SEED_GENOMES } from '../src/genome/seeds.js';
 import { hashGenome } from '../src/genome/schema.js';
 import { renderSection, stripMarkdownFences, estimateCost } from '../server/anthropic.js';
 import { registerVendoredSamplesHermetically } from './helpers/hermeticSamples.js';
+import { arrangeSection } from '../src/audio/arrange.js';
 
 const SYSTEM_PREFIX = 'a stable cached system prefix, unchanged across every call in these tests';
 
@@ -15,11 +16,22 @@ const SYSTEM_PREFIX = 'a stable cached system prefix, unchanged across every cal
 // distinguish the two roles, since renderSection always issues the FOUNDATION call first and
 // (on success) the MELODY call second, with the SAME systemPrefix both times.
 const GOOD_FOUNDATION_CODE = 'stack(s("bd*4"), s("~ cp ~ cp"))';
-const GOOD_MELODY_CODE = 'note("0 3 5 7").sound("arpy")';
-const GOOD_COMBINED_CODE = `stack(\n  ${GOOD_FOUNDATION_CODE},\n  ${GOOD_MELODY_CODE}\n)`;
+// Written in a real register (MIDI 36 = C3): `note()` is absolute MIDI, and bare small
+// numbers are inaudible — sanitizePattern's register guard would rescue them, which would
+// make these ladder assertions about the guard rather than about the retry ladder.
+// A valid four-bar phrase: each bracketed bar is 8 steps on the 8th grid with at least two
+// rests, which is what the stage-3 melody checks now require (test/structure.test.js).
+const GOOD_MELODY_CODE =
+  'note("<[72 ~ 75 79 ~ 82 79 ~] [77 ~ 75 72 ~ 70 ~ ~] [75 ~ 79 82 ~ 84 ~ ~] [77 ~ 75 72 ~ ~ ~ ~]>").sound("arpy")';
+// Expressed through arrangeSection rather than hardcoded, so these stay assertions about the
+// retry ladder's combination step and do not have to be rewritten whenever the melody's
+// section envelope changes (test/arrange.test.js is what pins the envelope itself).
+const GOOD_COMBINED_CODE = arrangeSection(GOOD_FOUNDATION_CODE, GOOD_MELODY_CODE, {
+  barCount: 32,
+});
 const BROKEN_SYNTAX_CODE = 's("bd sn"'; // unbalanced paren -- fails stage 1
 const NONEXISTENT_SAMPLE_CODE = 's("bd").bank("RolandTR909")'; // passes stage 1, fails stage 2
-const NONEXISTENT_SAMPLE_MELODY = 'note("0 3 5").sound("bd").bank("RolandTR909")'; // fails stage 2
+const NONEXISTENT_SAMPLE_MELODY = 'note("36 39 41").sound("bd").bank("RolandTR909")'; // fails stage 2
 
 // No network fetch: see test/helpers/hermeticSamples.js.
 beforeAll(() => {

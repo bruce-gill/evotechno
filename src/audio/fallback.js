@@ -58,23 +58,66 @@ function r2(x) {
 // scale engine — that's the LLM's job when it's rendering, not the fallback's). Matches the
 // interval sets documented in src/llm/prompt.js's gene notes: `harmonic-minor` includes the
 // raised 7th (11) and `lydian` the raised 4th (6), the two new moods' characteristic tones.
-const CHORD_TONES_BY_MOOD = {
+// Registers. `note()` is ABSOLUTE MIDI and 36 (C3) is the zero point for BOTH kinds of sound:
+// an oscillator sounds the number directly (36 -> 65.4 Hz), and a sample is repitched by
+// `note - 36` semitones (superdough/util.mjs `getCommonSampleInfo`). The interval sets below are
+// therefore written as intervals and added to a register root -- writing them raw, as `0 3 5 7`,
+// puts an oscillator at 9-12 Hz and drops a sample ~33 semitones. Both are inaudible.
+//
+// This was a real bug, not a hypothetical: every pitched layer in the project was silent. It hid
+// because `0` is FALSY, so superdough's `note || 36` fallback sounded the root correctly while
+// every other note in the same line vanished -- so it read as "thin", not as "broken".
+const BASS_ROOT = 36; // C3
+const CHORD_ROOT = 48; // C4
+const MELODY_ROOT = 72; // C6 -- an octave above the chord layer so the hook is not masked
+
+const CHORD_INTERVALS_BY_MOOD = {
   minor: [0, 3, 7, 10],
   'harmonic-minor': [0, 3, 7, 11],
   dorian: [0, 2, 7, 9],
   lydian: [0, 4, 7, 11],
 };
 
-const BASS_NOTES_BY_MOOD = {
-  minor: '0 3 5 7',
-  'harmonic-minor': '0 3 7 8',
-  dorian: '0 2 3 7',
-  lydian: '0 4 7 11',
+const BASS_INTERVALS_BY_MOOD = {
+  minor: [0, 3, 5, 7],
+  'harmonic-minor': [0, 3, 7, 8],
+  dorian: [0, 2, 3, 7],
+  lydian: [0, 4, 7, 11],
 };
 
+/** Interval set for `harmonicMood`, transposed to `root` and rendered as MIDI numbers. */
+function atRoot(intervals, root) {
+  return intervals.map((i) => i + root);
+}
+
+// Four chord ROOTS per mood, as semitone offsets from the tonic -- the progression the chord
+// layer walks through over the section. Every one of these moves: a chord layer that alternates
+// one voicing with itself is a drone, and over ~32 bars it is the single most boring thing the
+// renderer can emit. These templates double as the prompt's few-shot examples, so a static one
+// here teaches the model to write static ones too (test/structure.test.js pins this).
+//
+// i-VI-III-VII and its relatives are the backbone of the genre; each mood gets a progression
+// that shows off its characteristic degree.
+const PROGRESSION_BY_MOOD = {
+  minor: [0, 8, 3, 10], // i - VI - III - VII, the classic trance turnaround
+  'harmonic-minor': [0, 8, 3, 7], // i - VI - III - V, the raised 7th lands in the V
+  dorian: [0, 5, 10, 3], // i - IV - VII - III, the natural 6th colours the IV
+  lydian: [0, 7, 2, 4], // I - V - II - III, the II is where the raised 4th sits
+};
+
+/**
+ * The chord layer's mini-notation: one chord per cycle via `<...>`, each chord the mood's
+ * interval set transposed to that step's root, voiced in the chord register as absolute MIDI.
+ */
 function chordToneText(harmonicMood) {
-  const tones = CHORD_TONES_BY_MOOD[harmonicMood] ?? CHORD_TONES_BY_MOOD.minor;
-  return `[${tones.join(',')}]`;
+  const tones = CHORD_INTERVALS_BY_MOOD[harmonicMood] ?? CHORD_INTERVALS_BY_MOOD.minor;
+  const roots = PROGRESSION_BY_MOOD[harmonicMood] ?? PROGRESSION_BY_MOOD.minor;
+  return roots.map((r) => `[${atRoot(tones, CHORD_ROOT + r).join(',')}]`).join(' ');
+}
+
+function bassNoteText(harmonicMood) {
+  const tones = BASS_INTERVALS_BY_MOOD[harmonicMood] ?? BASS_INTERVALS_BY_MOOD.minor;
+  return atRoot(tones, BASS_ROOT).join(' ');
 }
 
 /**
@@ -86,7 +129,7 @@ function bassLayer(genome) {
   const b = clamp01(brightness);
   if (bassCharacter === 'none') return null;
 
-  const notes = BASS_NOTES_BY_MOOD[harmonicMood] ?? BASS_NOTES_BY_MOOD.minor;
+  const notes = bassNoteText(harmonicMood);
   const [root, second] = notes.split(' ');
 
   if (bassCharacter === 'rolling-16th') {
@@ -95,13 +138,13 @@ function bassLayer(genome) {
     return `note("${notes}*2").sound("jvbass").lpf(${400 + Math.round(b * 1400)}).gain(0.7)`;
   }
   if (bassCharacter === 'sub-drone') {
-    return `note("<0 3>/2").sound("bass0").gain(0.65).lpf(500)`;
+    return `note("<${BASS_ROOT} ${BASS_ROOT + 3}>/2").sound("bass0").gain(0.65).lpf(500)`;
   }
   if (bassCharacter === 'offbeat-stab') {
     return `note("~ ${root} ~ ${second}").sound("bass1").gain(0.7)`;
   }
   // Unknown bassCharacter (shouldn't happen if the genome validated) — fall back to sub-drone.
-  return `note("<0 3>/2").sound("bass0").gain(0.6)`;
+  return `note("<${BASS_ROOT} ${BASS_ROOT + 3}>/2").sound("bass0").gain(0.6)`;
 }
 
 /**
@@ -114,7 +157,7 @@ function leadLayer(genome, { gain = 0.4 } = {}) {
   const b = clamp01(brightness);
   const chord = chordToneText(harmonicMood);
   const cutoff = 300 + Math.round(b * 3700); // 300..4000 Hz
-  return `note("<${chord} ${chord}>").sound("${leadSound}").lpf(${cutoff}).gain(${r2(gain)})`;
+  return `note("<${chord}>").sound("${leadSound}").lpf(${cutoff}).gain(${r2(gain)})`;
 }
 
 /** `space` (room/delay) tail applied to the drum stack. `brightness` no longer touches drums. */
@@ -174,7 +217,7 @@ export const FALLBACK_TEMPLATES = {
   s("~ perc ~ perc").gain(0.4)
 )${spaceTail(genome)}`;
     const lead = leadLayer(genome, { gain: 0.4 });
-    const bass = bassLayer(genome) ?? `note("0 3 7 8*2").sound("jvbass").lpf(1200).gain(0.7)`;
+    const bass = bassLayer(genome) ?? `note("${BASS_ROOT} ${BASS_ROOT + 3} ${BASS_ROOT + 7} ${BASS_ROOT + 8}*2").sound("jvbass").lpf(1200).gain(0.7)`;
     return `stack(\n  ${drums},\n  ${lead},\n  ${bass}\n)`;
   },
 
@@ -236,7 +279,7 @@ export const FALLBACK_TEMPLATES = {
   s("~ cp ~ cp").gain(0.6)
 )${spaceTail(genome)}`;
     const lead = leadLayer(genome, { gain: 0.45 });
-    const bass = bassLayer(genome) ?? `note("0 3 5 7*2").sound("jvbass").lpf(2000).gain(0.75)`;
+    const bass = bassLayer(genome) ?? `note("${BASS_ROOT} ${BASS_ROOT + 3} ${BASS_ROOT + 5} ${BASS_ROOT + 7}*2").sound("jvbass").lpf(2000).gain(0.75)`;
     return `stack(\n  ${drums},\n  ${lead},\n  ${bass}\n)`;
   },
 

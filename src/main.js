@@ -10,6 +10,7 @@
 //   - scheduleBoundarySwap -> runAtNextBarBoundary(repl, cb) — the sample-aligned swap.
 
 import { getRepl, runAtNextBarBoundary, rampCps, bpmToCps } from './audioEngine.js';
+import { withSectionPhase } from './audio/arrange.js';
 import { renderSection as apiRenderSection, recordSection as apiRecordSection, recordEvent as apiRecordEvent, getState } from './api.js';
 import { renderFallback } from './audio/fallback.js';
 import { SectionLoop } from './sectionLoop.js';
@@ -59,7 +60,14 @@ let loop;
 const RAMP_MS = 2000;
 
 async function playPatternFn(code, { fromBpm, toBpm }) {
-  await repl.evaluate(code);
+  // Align the pattern's own cycle 0 with the cycle this section actually starts at. Strudel
+  // indexes `<...>` alternations and cycle-varying signals by ABSOLUTE cycle, so without this a
+  // section's 4-chord progression opens on whichever chord `startCycle % 4` lands on, and the
+  // melody's arrangement envelope starts partway through itself. This runs at the bar boundary,
+  // so the scheduler's current cycle IS the section start. Playback-only: the stored/memoised
+  // code stays section-relative. See src/audio/arrange.js.
+  const startCycle = Math.round(repl.scheduler?.now?.() ?? 0);
+  await repl.evaluate(withSectionPhase(code, startCycle));
   if (fromBpm === toBpm) {
     repl.setCps(bpmToCps(toBpm));
   } else {

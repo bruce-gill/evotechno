@@ -3,7 +3,11 @@
 // past the 32-bar boundary and smears the next section) or `.distort(0.72)
 // .crush(6)` (unlistenable). Both shipped and both were heard.
 import { describe, it, expect } from 'vitest';
-import { sanitizePattern, EFFECT_LIMITS } from '../src/audio/sanitize.js';
+import {
+  sanitizePattern,
+  EFFECT_LIMITS,
+  transposeIntoRegister,
+} from '../src/audio/sanitize.js';
 import { renderFallback } from '../src/audio/fallback.js';
 import { GENES } from '../src/genome/schema.js';
 
@@ -52,5 +56,48 @@ describe('effect parameter clamping', () => {
     expect(EFFECT_LIMITS.room.max).toBeLessThanOrEqual(0.5);
     expect(EFFECT_LIMITS.distort.max).toBeLessThanOrEqual(0.4);
     expect(EFFECT_LIMITS.crush.min).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe('note register guard (transposeIntoRegister)', () => {
+  it('rescues an inaudible line by shifting the WHOLE line up in whole octaves', () => {
+    // The exact melody that shipped silent: MIDI 3/5/7/8/10 are 9.7-14.6 Hz.
+    const { code, adjustments } = transposeIntoRegister(
+      'note("0 ~ 3 5 ~ 7 5 3, ~ ~ ~ ~ 10 ~ 8 ~").sound("supersaw").gain(0.5)',
+    );
+    expect(code).toBe('note("36 ~ 39 41 ~ 43 41 39, ~ ~ ~ ~ 46 ~ 44 ~").sound("supersaw").gain(0.5)');
+    expect(adjustments.every((a) => a.shift === 36)).toBe(true);
+  });
+
+  it('preserves every interval — a rescued chord is the same chord, moved up', () => {
+    const { code } = transposeIntoRegister('note("<[0,3,7,10] [5,8,0,3]>").sound("supersaw")');
+    expect(code).toBe('note("<[36,39,43,46] [41,44,36,39]>").sound("supersaw")');
+    const intervalsOf = (s) => {
+      const ns = [...s.matchAll(/(\d+)/g)].map((m) => Number(m[1]));
+      return ns.map((n) => n - ns[0]);
+    };
+    expect(intervalsOf('[36,39,43,46]')).toEqual(intervalsOf('[0,3,7,10]'));
+  });
+
+  it('leaves already-audible lines alone, including ones merely low', () => {
+    for (const code of [
+      'note("36 39 41 43*2").sound("jvbass")',
+      'note("60,63,67,70").sound("supersaw")',
+      'note("28 31 35")',
+      'note("c4 eb4 g4").sound("supersaw")',
+      's("bd*4").gain(0.95)',
+    ]) {
+      expect(transposeIntoRegister(code).code).toBe(code);
+    }
+  });
+
+  it('runs as part of sanitizePattern, alongside effect clamping', () => {
+    const { code, adjustments, noteAdjustments } = sanitizePattern(
+      'note("0 3 7").sound("supersaw").room(0.95)',
+    );
+    expect(code).toContain('note("36 39 43")');
+    expect(code).toContain('.room(0.35)');
+    expect(adjustments).toHaveLength(1);
+    expect(noteAdjustments.length).toBeGreaterThan(0);
   });
 });

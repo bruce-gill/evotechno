@@ -32,6 +32,8 @@ import { extractSoundNames, checkSoundNames } from '../src/soundCheck.js';
 import { hashGenome } from '../src/genome/schema.js';
 import { renderFallback } from '../src/audio/fallback.js';
 import { sanitizePattern } from '../src/audio/sanitize.js';
+import { checkMelody, checkChordProgressionMoves } from '../src/audio/structure.js';
+import { arrangeSection } from '../src/audio/arrange.js';
 import { buildFoundationUserMessage, buildMelodyUserMessage } from '../src/llm/prompt.js';
 
 // Never substitute a different model — PLAN.md §5 chose this deliberately for cost
@@ -145,6 +147,10 @@ export async function callHaiku({ client, systemPrefix, userMessage }) {
  * @param {(rawModelCode: string) => string} [args.codeToValidate] - maps the sanitized code the
  *   model just returned into the code that actually gets run through stage 1 / stage 2 (identity
  *   for FOUNDATION; wraps into the combined `stack(foundation, melody)` for MELODY)
+ * @param {(code: string) => {ok: boolean, reason?: string}} [args.structureCheck] - stage 3:
+ *   a musical-structure check on the model's own output, run only after stages 1 and 2 pass.
+ *   Unlike those, it judges code that RUNS correctly but sounds wrong (see src/audio/structure.js).
+ *   Its failures feed the same single retry.
  * @param {number} [args.cycles]
  * @returns {Promise<{
  *   ok: boolean,
@@ -161,6 +167,7 @@ async function runCallWithRetry({
   callModel,
   buildUserMessage,
   codeToValidate = (code) => code,
+  structureCheck = null,
   cycles = 4,
 }) {
   const attempts = [];
@@ -199,6 +206,15 @@ async function runCallWithRetry({
       continue;
     }
 
+    // Stage 3 judges the model's OWN output (`code`), not `candidate`: for the MELODY call the
+    // candidate is the combined stack, whose foundation half legitimately contains the chords
+    // and the hats+clap comma that the melody half is forbidden.
+    const structure = structureCheck ? structureCheck(code) : { ok: true };
+    if (!structure.ok) {
+      retryFeedback = { stage: 'structure', reason: structure.reason };
+      continue;
+    }
+
     return { ok: true, code, validatedCode: candidate, attempts, retried: attempt > 0, lastFailure: null };
   }
 
@@ -206,13 +222,17 @@ async function runCallWithRetry({
 }
 
 /**
- * Combine the FOUNDATION and MELODY calls' outputs into the one pattern that actually plays.
+ * Combine the FOUNDATION and MELODY calls' outputs into the one pattern that actually plays,
+ * applying the melody's section arrangement envelope (src/audio/arrange.js) as it does so. The
+ * envelope is part of the CANONICAL code -- stored, memoised and validated with the rest -- while
+ * the section-phase shift is applied at playback only.
  * @param {string} foundationCode
  * @param {string} melodyCode
+ * @param {number} barCount
  * @returns {string}
  */
-function combineFoundationAndMelody(foundationCode, melodyCode) {
-  return `stack(\n  ${foundationCode},\n  ${melodyCode}\n)`;
+function combineFoundationAndMelody(foundationCode, melodyCode, barCount) {
+  return arrangeSection(foundationCode, melodyCode, { barCount });
 }
 
 /**
@@ -287,6 +307,7 @@ export async function renderSection({
     cycles,
     buildUserMessage: (retryFeedback) =>
       buildFoundationUserMessage({ genome, previousGenome, previousCode, barCount, retryFeedback }),
+    structureCheck: checkChordProgressionMoves,
   });
 
   if (!foundation.ok) {
@@ -325,7 +346,8 @@ export async function renderSection({
     cycles,
     buildUserMessage: (retryFeedback) =>
       buildMelodyUserMessage({ genome, foundationCode, barCount, retryFeedback }),
-    codeToValidate: (melodyCode) => combineFoundationAndMelody(foundationCode, melodyCode),
+    codeToValidate: (melodyCode) => combineFoundationAndMelody(foundationCode, melodyCode, barCount),
+    structureCheck: checkMelody,
   });
 
   const attempts = [...foundation.attempts, ...melody.attempts];

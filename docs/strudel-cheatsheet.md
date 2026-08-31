@@ -68,19 +68,39 @@ function, do not use `import`/`require`, do not use `await`, do not print anythi
 - `.every(n, fn)` — applies a transform once every n cycles (e.g. `.every(4, x => x.fast(2))`
   for a fill every 4th bar). Use sparingly — a full section is only ~32 bars.
 
-## Pitched material — `note()` vs `n()`
+## Pitched material — `note()` is ABSOLUTE MIDI, and 36 is the zero point
 
-- `note("c e g")` / `note("0 3 7")` — sets actual pitch (semitone offsets from a sample's root,
-  or note names). Use this for anything that should transpose, e.g. a bassline or lead sample.
-- `n("0 1 2")` — selects a sample INDEX within a multi-sample folder (e.g. picking which of
-  several kick variations to play), NOT pitch. Don't reach for `n()` when you want melody —
-  use `note()`.
-- Combine a note pattern with `.sound("jvbass")` (or `.s("jvbass")`, the same control) to pick
-  which instrument/sample plays those pitches: `note("0 3 5 7").sound("jvbass")`.
-- To match the genome's `harmonicMood` gene, hand-pick a small interval set and write it
-  directly as semitone numbers rather than relying on a scale name: minor ≈ `0 3 5 7`,
-  harmonic-minor ≈ `0 3 7 8` (the flat 6th is the character), dorian ≈ `0 2 3 7`, lydian ≈
-  `0 4 7 11` (the raised 4th / major 7th flavour is what reads as "dreamy"/airy).
+**Read this carefully — getting it wrong makes the layer inaudible, not merely wrong-sounding.**
+
+`note("...")` takes **absolute MIDI note numbers**. It is NOT a scale degree and NOT an offset
+from zero. MIDI 36 is C3, and 36 is the neutral reference for both kinds of sound:
+
+- **Oscillators** (`supersaw`, `saw`, `square`, `triangle`, `sine`, ...): the number is sounded
+  directly as a pitch. `note("36")` is 65.4 Hz. `note("3")` is **9.7 Hz — below human hearing.**
+- **Samples** (`jvbass`, `pluck`, `bass0`, ...): the sample is repitched by `note - 36` semitones.
+  `note("36")` plays it untransposed; `note("3")` drops it **33 semitones**, into inaudible mud.
+
+So `note("0 3 5 7")` — which looks like a sensible minor tetrachord — is silence in both cases.
+(`0` is the one exception, and a misleading one: zero is falsy, so it falls back to 36 and sounds
+correct. That makes a broken line seem half-working: the root is audible and nothing else is.)
+
+**Write every pitch in one of these registers:**
+
+| layer | MIDI range | notes |
+|---|---|---|
+| bass | 36–48 | C3–C4 |
+| chords / pads | 48–64 | C4–E5 |
+| melody / lead | 67–84 | G5–C7; keep it ABOVE the chord layer or it is masked |
+
+- To match `harmonicMood`, pick an interval set and **add it to a root in the right register**.
+  With a root of 60: minor = `60,63,67,70`, harmonic-minor = `60,63,67,71`, dorian = `60,62,67,69`,
+  lydian = `60,64,67,71`. Same intervals as always — just placed at an audible pitch.
+- Note names work too and are self-checking: `note("c4 eb4 g4")`. Prefer these when writing a
+  melodic line by hand; the octave digit makes the register obvious.
+- `n("0 1 2")` selects a sample INDEX within a multi-sample folder, NOT pitch. Don't reach for
+  `n()` when you want melody — use `note()`. (`.scale()` is NOT available in this project.)
+- Combine a note pattern with `.sound("jvbass")` (or `.s(...)`, the same control) to pick which
+  instrument plays those pitches: `note("36 39 41 43").sound("jvbass")`.
 
 ## Tempo
 
