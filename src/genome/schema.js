@@ -1,19 +1,29 @@
 /**
- * The 8-gene genome schema, transcribed from PLAN.md §2.
+ * The 8-gene genome schema, transcribed VERBATIM from PLAN.md §2 (genome v2, retargeted from
+ * techno to trance/EDM on 2026-08-28 — see PLAN.md §2 for the full rationale per gene).
  * Exactly these genes, exactly these types and ranges, no additions.
  */
 export const GENES = {
-  bpm: { type: 'int', min: 120, max: 150, step: [1, 4] },
+  bpm: { type: 'int', min: 126, max: 142, step: [1, 4] },
   style: {
     type: 'enum',
-    values: ['dub', 'acid', 'minimal', 'industrial', 'hardgroove', 'melodic', 'breaks', 'ambient'],
+    values: [
+      'uplifting',
+      'progressive',
+      'psy',
+      'tech-trance',
+      'anthem',
+      'deep',
+      'hard-dance',
+      'dreamy',
+    ],
   },
-  drumBank: { type: 'enum', values: ['TR909', 'TR808', 'TR707', 'LinnDrum', 'CR78'] },
+  leadSound: { type: 'enum', values: ['supersaw', 'saw', 'square', 'triangle', 'pluck'] },
   density: { type: 'float', min: 0, max: 1 },
-  bassCharacter: { type: 'enum', values: ['offbeat-roll', 'acid303', 'sub-drone', 'none'] },
-  harmonicMood: { type: 'enum', values: ['minor', 'phrygian', 'dorian', 'atonal'] },
-  space: { type: 'float', min: 0, max: 1 }, // reverb + delay wetness (the dub axis)
-  grit: { type: 'float', min: 0, max: 1 }, // drive / distortion / bitcrush
+  bassCharacter: { type: 'enum', values: ['offbeat-stab', 'rolling-16th', 'sub-drone', 'none'] },
+  harmonicMood: { type: 'enum', values: ['minor', 'harmonic-minor', 'dorian', 'lydian'] },
+  space: { type: 'float', min: 0, max: 1 }, // reverb + delay wetness
+  brightness: { type: 'float', min: 0, max: 1 }, // filter openness / cutoff target
 };
 
 /**

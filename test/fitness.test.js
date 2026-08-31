@@ -115,12 +115,12 @@ describe('fitness: genomeFitness', () => {
 describe('fitness: geneMarginals', () => {
   it('computes mean fitness per gene value', () => {
     const allSections = [
-      { id: 1, genome_hash: 'hash1', genome_json: JSON.stringify({ style: 'acid', grit: 0.3 }) },
-      { id: 2, genome_hash: 'hash2', genome_json: JSON.stringify({ style: 'acid', grit: 0.5 }) },
+      { id: 1, genome_hash: 'hash1', genome_json: JSON.stringify({ style: 'uplifting', brightness: 0.3 }) },
+      { id: 2, genome_hash: 'hash2', genome_json: JSON.stringify({ style: 'uplifting', brightness: 0.5 }) },
       {
         id: 3,
         genome_hash: 'hash3',
-        genome_json: JSON.stringify({ style: 'dub', grit: 0.2 }),
+        genome_json: JSON.stringify({ style: 'deep', brightness: 0.2 }),
       },
     ];
 
@@ -133,15 +133,15 @@ describe('fitness: geneMarginals', () => {
     const marginals = geneMarginals(allEvents, allSections);
 
     // Check style marginals
-    expect(marginals.style.acid).toBeDefined();
-    expect(marginals.style.dub).toBeDefined();
-    expect(marginals.style.acid.n).toBe(2); // two genomes with 'acid'
-    expect(marginals.style.acid.mean).toBe((1.0 + 0.2) / 2); // (hash1 + hash2) / 2
-    expect(marginals.style.dub.n).toBe(1); // one genome with 'dub'
-    expect(marginals.style.dub.mean).toBe(1.0); // just hash3
+    expect(marginals.style.uplifting).toBeDefined();
+    expect(marginals.style.deep).toBeDefined();
+    expect(marginals.style.uplifting.n).toBe(2); // two genomes with 'uplifting'
+    expect(marginals.style.uplifting.mean).toBe((1.0 + 0.2) / 2); // (hash1 + hash2) / 2
+    expect(marginals.style.deep.n).toBe(1); // one genome with 'deep'
+    expect(marginals.style.deep.mean).toBe(1.0); // just hash3
 
-    // Check grit marginals
-    expect(marginals.grit).toBeDefined();
+    // Check brightness marginals
+    expect(marginals.brightness).toBeDefined();
   });
 
   it('returns empty structure for no events', () => {
@@ -157,13 +157,13 @@ describe('fitness: geneMarginals', () => {
         genome_hash: 'hash1',
         genome_json: JSON.stringify({
           bpm: 130,
-          style: 'acid',
-          drumBank: 'TR808',
+          style: 'uplifting',
+          leadSound: 'supersaw',
           density: 0.5,
-          bassCharacter: 'acid303',
-          harmonicMood: 'dorian',
+          bassCharacter: 'rolling-16th',
+          harmonicMood: 'minor',
           space: 0.3,
-          grit: 0.2,
+          brightness: 0.2,
         }),
       },
     ];
@@ -175,12 +175,12 @@ describe('fitness: geneMarginals', () => {
     const expectedGenes = [
       'bpm',
       'style',
-      'drumBank',
+      'leadSound',
       'density',
       'bassCharacter',
       'harmonicMood',
       'space',
-      'grit',
+      'brightness',
     ];
 
     for (const gene of expectedGenes) {
@@ -189,10 +189,10 @@ describe('fitness: geneMarginals', () => {
   });
 
   it('averages fitness correctly for the same value across genomes', () => {
-    // Two different genomes both with style='acid' but different fitness
+    // Two different genomes both with style='uplifting' but different fitness
     const allSections = [
-      { id: 1, genome_hash: 'hash1', genome_json: JSON.stringify({ style: 'acid' }) },
-      { id: 2, genome_hash: 'hash2', genome_json: JSON.stringify({ style: 'acid' }) },
+      { id: 1, genome_hash: 'hash1', genome_json: JSON.stringify({ style: 'uplifting' }) },
+      { id: 2, genome_hash: 'hash2', genome_json: JSON.stringify({ style: 'uplifting' }) },
     ];
 
     const allEvents = [
@@ -203,7 +203,7 @@ describe('fitness: geneMarginals', () => {
     ];
 
     const marginals = geneMarginals(allEvents, allSections);
-    const acidMean = marginals.style.acid.mean;
+    const acidMean = marginals.style.uplifting.mean;
     // hash1: 3.0, hash2: 0.2, mean = (3.0 + 0.2) / 2 = 1.6
     expect(acidMean).toBe((3.0 + 0.2) / 2);
   });

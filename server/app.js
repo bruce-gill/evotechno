@@ -22,7 +22,7 @@ import express from 'express';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { samples, soundMap } from '@strudel/webaudio';
+import { samples, soundMap, registerSynthSounds } from '@strudel/webaudio';
 import { validateGenome, hashGenome } from '../src/genome/schema.js';
 import { buildCachedPrefix } from '../src/llm/prompt.js';
 import { readVendoredSampleNames } from './vendoredSamples.js';
@@ -94,6 +94,14 @@ export async function createApp({
     // Populates the LIVE registry for real stage-2 validation of rendered patterns. Does NOT
     // feed the prompt — see the file header and server/vendoredSamples.js.
     await samples(SAMPLE_PACK);
+    // registerSynthSounds() was never called anywhere in this project before Task 1 of the
+    // trance retarget (PLAN.md §2): it adds the oscillator-backed sounds (`sawtooth`, `square`,
+    // `triangle`, `sine`, `supersaw`, plus a few more — 218 -> 237 registered names) that a real
+    // synth lead needs. Without it, `leadSound: 'supersaw'` etc. would be REJECTED by stage 2 as
+    // an unresolvable sample name — the system was structurally incapable of a synth lead.
+    // Pure synchronous registry bookkeeping (registerSound calls), same as samples() above; no
+    // AudioContext is touched until a sound is actually triggered, so this is safe in Node.
+    registerSynthSounds();
   }
   const resolvedSampleNames = sampleNames ?? readVendoredSampleNames();
   const resolvedCheatSheetText = cheatSheetText ?? readCheatSheetText();
@@ -150,6 +158,10 @@ export async function createApp({
         code: result.code,
         source: result.source,
         retried: result.retried,
+        // true when Call B (MELODY) failed validation twice and the section shipped as the
+        // FOUNDATION alone (still source 'llm' — see server/anthropic.js's renderSection).
+        // Diagnostic only; not persisted to the sections table.
+        melodyDropped: Boolean(result.melodyDropped),
         usage,
         estimatedCostUsd,
       });

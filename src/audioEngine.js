@@ -4,7 +4,13 @@
 // Phase 0 question (3) ("evaluated and queryArc'd WITHOUT routing to audio
 // output") is structurally true, not just true by accident.
 
-import { samples, initAudioOnFirstClick, webaudioRepl, soundMap } from '@strudel/webaudio';
+import {
+  samples,
+  initAudioOnFirstClick,
+  webaudioRepl,
+  soundMap,
+  registerSynthSounds,
+} from '@strudel/webaudio';
 import { validatePattern } from './validate.js';
 import { extractSoundNames, checkSoundNames } from './soundCheck.js';
 import { setupStrudelCore } from './strudelSetup.js';
@@ -44,6 +50,15 @@ export async function getRepl(log) {
   }
   await sampleLoadPromise;
   log?.('samples loaded.');
+
+  // registerSynthSounds() (Task 1 of the trance retarget, PLAN.md §2) adds the
+  // oscillator-backed sounds -- sawtooth/square/triangle/sine/supersaw/etc -- that a real synth
+  // lead needs. This is the BROWSER half of that call; server/app.js does the equivalent for
+  // server-side stage-2 validation. Without this call here, patterns using `leadSound:
+  // 'supersaw'` etc. would validate fine server-side but render silently in the browser, because
+  // this repl's own registry never got the oscillators registered into it.
+  registerSynthSounds();
+  log?.('synth sounds registered.');
 
   replInstance = webaudioRepl({
     onEvalError: (err) => log?.(`[eval error] ${err?.message ?? err}`),

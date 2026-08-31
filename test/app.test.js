@@ -7,16 +7,23 @@ import { registerVendoredSamplesHermetically } from './helpers/hermeticSamples.j
 let server;
 let baseUrl;
 
-const GOOD_CODE = 'stack(s("bd*4"), s("~ cp ~ cp"))';
+// Section generation is now TWO sequential calls (FOUNDATION then MELODY -- see
+// server/anthropic.js's renderSection); callModel here must answer both roles distinctly. See
+// src/llm/prompt.js's file header for why the split exists (a single call reliably produced mush
+// with no discernible beat).
+const GOOD_FOUNDATION_CODE = 'stack(s("bd*4"), s("~ cp ~ cp"))';
+const GOOD_MELODY_CODE = 'note("0 3 5 7").sound("arpy")';
+const GOOD_COMBINED_CODE = `stack(\n  ${GOOD_FOUNDATION_CODE},\n  ${GOOD_MELODY_CODE}\n)`;
+const USAGE_STUB = { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
 
 beforeAll(async () => {
   // No network fetch: populate the sound registry hermetically (see
   // test/helpers/hermeticSamples.js) instead of createApp's real `loadSamples` fetch, so
-  // POST /api/render's stage-2 check can still resolve "bd"/"cp" in GOOD_CODE for real.
+  // POST /api/render's stage-2 check can still resolve "bd"/"cp"/"arpy" for real.
   registerVendoredSamplesHermetically();
-  const callModel = async () => ({
-    text: GOOD_CODE,
-    usage: { input_tokens: 10, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+  const callModel = async ({ userMessage }) => ({
+    text: userMessage.includes('Your task: FOUNDATION') ? GOOD_FOUNDATION_CODE : GOOD_MELODY_CODE,
+    usage: USAGE_STUB,
   });
   const app = await createApp({ loadSamples: false, callModel });
   await new Promise((resolve) => {
@@ -39,9 +46,11 @@ describe('POST /api/render', () => {
     });
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body.code).toBe(GOOD_CODE);
+    expect(body.code).toBe(GOOD_COMBINED_CODE);
     expect(body.source).toBe('llm');
+    expect(body.melodyDropped).toBe(false);
     expect(Array.isArray(body.usage)).toBe(true);
+    expect(body.usage).toHaveLength(2); // one FOUNDATION call, one MELODY call
     expect(typeof body.estimatedCostUsd).toBe('number');
   });
 

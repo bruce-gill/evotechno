@@ -8,7 +8,7 @@ export function renderNowPlaying(snapshot, blindMode = false) {
   const displayGenome = blindMode
     ? {
         style: genome.style,
-        drumBank: genome.drumBank,
+        leadSound: genome.leadSound,
         bassCharacter: genome.bassCharacter,
         harmonicMood: genome.harmonicMood,
       }

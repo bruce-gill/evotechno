@@ -101,16 +101,34 @@ believe a decision here is wrong, say so and stop — do not silently substitute
 
 ```js
 export const GENES = {
-  bpm:            { type: 'int',   min: 120, max: 150, step: [1, 4] },
-  style:          { type: 'enum',  values: ['dub','acid','minimal','industrial','hardgroove','melodic','breaks','ambient'] },
-  drumBank:       { type: 'enum',  values: ['TR909','TR808','TR707','LinnDrum','CR78'] },
+  bpm:            { type: 'int',   min: 126, max: 142, step: [1, 4] },
+  style:          { type: 'enum',  values: ['uplifting','progressive','psy','tech-trance','anthem','deep','hard-dance','dreamy'] },
+  leadSound:      { type: 'enum',  values: ['supersaw','saw','square','triangle','pluck'] },
   density:        { type: 'float', min: 0, max: 1 },
-  bassCharacter:  { type: 'enum',  values: ['offbeat-roll','acid303','sub-drone','none'] },
-  harmonicMood:   { type: 'enum',  values: ['minor','phrygian','dorian','atonal'] },
-  space:          { type: 'float', min: 0, max: 1 },  // reverb + delay wetness (the dub axis)
-  grit:           { type: 'float', min: 0, max: 1 },  // drive / distortion / bitcrush
+  bassCharacter:  { type: 'enum',  values: ['offbeat-stab','rolling-16th','sub-drone','none'] },
+  harmonicMood:   { type: 'enum',  values: ['minor','harmonic-minor','dorian','lydian'] },
+  space:          { type: 'float', min: 0, max: 1 },  // reverb + delay wetness
+  brightness:     { type: 'float', min: 0, max: 1 },  // filter openness / cutoff target
 };
 ```
+
+**Retargeted to trance/EDM on 2026-08-28** (approved by Bruce; no fitness data was worth preserving).
+Was techno-flavoured: `drumBank`, `grit`, `atonal`, bpm 120-150. Rationale for each change:
+- `drumBank` -> `leadSound`: in trance the kick is just a 909; the lead timbre carries the identity.
+  Only meaningful because of the synth registration below.
+- `grit` -> `brightness`: trance wants filter movement, not distortion. `grit` also produced the most
+  unlistenable output of any gene — most of its upper range rendered as noise.
+- `atonal` dropped: never appropriate for this genre.
+- bpm narrowed so the ±1-4 mutation step is musically meaningful rather than negligible.
+
+**`registerSynthSounds()` must be called wherever samples load.** It is exported by superdough and
+was never called, so the app had NO oscillators — every melody and pad was built from drum-kit
+samples. Worse, stage-2 validation resolves names against `soundMap`, so a proper synth lead was
+*rejected* as an unknown sample: the system was structurally incapable of trance. Calling it takes
+the registry 218 -> 237 and provides `sawtooth`, `square`, `triangle`, `sine`, and **`supersaw`**.
+`note("0,3,7")` gives real chords. These names must also reach the prompt vocabulary and
+`docs/sample-names.json`, and the drift test must account for them coming from the library rather
+than the GitHub pack.
 
 A genome is a plain object with exactly these 8 keys. `hashGenome(g)` returns a stable 16-hex-char
 hash of the canonical serialization (sorted keys → JSON) used as the cache and DB key.

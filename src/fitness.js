@@ -3,6 +3,7 @@
  * Per PLAN.md §3, these are derived from raw event data and can be retuned
  * without changing the stored events.
  */
+import { GENES } from './genome/schema.js';
 
 /**
  * Fitness weights. Centralized here so the entire history can be recomputed
@@ -102,17 +103,12 @@ export function geneMarginals(allEvents, allSections) {
     });
   }
 
-  // For each gene, collect {value, fitness} pairs and compute mean
-  const GENE_NAMES = [
-    'bpm',
-    'style',
-    'drumBank',
-    'density',
-    'bassCharacter',
-    'harmonicMood',
-    'space',
-    'grit',
-  ];
+  // For each gene, collect {value, fitness} pairs and compute mean. Derived from GENES (the
+  // single source of truth, src/genome/schema.js) rather than a hardcoded list, so this stays
+  // correct across genome schema changes with no edit needed here — see PLAN.md §2's trance
+  // retarget, where a hardcoded list here would have silently kept reporting marginals for two
+  // genes ('drumBank', 'grit') that no longer exist.
+  const GENE_NAMES = Object.keys(GENES);
 
   for (const geneName of GENE_NAMES) {
     marginals[geneName] = {};

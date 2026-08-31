@@ -34,20 +34,25 @@ function, do not use `import`/`require`, do not use `await`, do not print anythi
 - `.room(x)` — reverb send amount, 0–1.
 - `.delay(x)` — delay send amount, 0–1. Can combine with `.delaytime(t)` and `.delayfeedback(f)`.
 
-## Grit (drive / distortion) — maps to the genome's `grit` gene
+## Brightness (filter cutoff) — maps to the genome's `brightness` gene
+
+- `.lpf(freq)` — low-pass filter cutoff **in Hz** (e.g. `.lpf(800)`), NOT a 0–1 fraction. This is
+  what `brightness` drives: map `brightness` 0..1 onto roughly 300..4000 Hz (0 = dark/closed,
+  1 = bright/open). A slow filter sweep (`.lpf(sine.range(500,2500).slow(16))`) is the idiomatic
+  way to spend this gene for "movement" across a section.
+- `.hpf(freq)` — high-pass filter cutoff in Hz. Rarely needed; `.lpf()` is the primary control.
+- These can be patterned too: `.lpf("400 2000")`.
+- **`brightness` is filter movement, never distortion.** This is trance, not techno — do not
+  reach for `.distort()`/`.crush()`/`.shape()`/`.coarse()` to express `brightness`. Those
+  functions exist in Strudel (documented below for completeness) but no gene drives them here.
+
+## Distortion / bitcrush (available functions — not driven by any gene)
 
 - `.distort(x)` — waveshaping drive, roughly 0–1+ (higher = harsher).
 - `.crush(x)` — bitcrush; LOWER numbers are MORE crushed (e.g. `.crush(4)` is heavily crushed,
-  `.crush(16)` is nearly clean). If grit is high, use a small crush value or a larger distort
-  value — don't just multiply grit straight into `.crush()`.
+  `.crush(16)` is nearly clean).
 - `.shape(x)` — another waveshaping/saturation control, 0–1.
 - `.coarse(x)` — sample-rate reduction (bitcrush's cousin), integer steps, higher = grittier.
-
-## Filters
-
-- `.lpf(freq)` — low-pass filter cutoff in Hz (e.g. `.lpf(800)`).
-- `.hpf(freq)` — high-pass filter cutoff in Hz.
-- These can be patterned too: `.lpf("400 2000")`.
 
 ## Density / rhythmic variation
 
@@ -74,7 +79,8 @@ function, do not use `import`/`require`, do not use `await`, do not print anythi
   which instrument/sample plays those pitches: `note("0 3 5 7").sound("jvbass")`.
 - To match the genome's `harmonicMood` gene, hand-pick a small interval set and write it
   directly as semitone numbers rather than relying on a scale name: minor ≈ `0 3 5 7`,
-  phrygian ≈ `0 1 3 5`, dorian ≈ `0 2 3 7`, atonal ≈ pick non-diatonic intervals like `0 1 6 8`.
+  harmonic-minor ≈ `0 3 7 8` (the flat 6th is the character), dorian ≈ `0 2 3 7`, lydian ≈
+  `0 4 7 11` (the raised 4th / major 7th flavour is what reads as "dreamy"/airy).
 
 ## Tempo
 
@@ -93,10 +99,14 @@ only (`bd`, `sd`, `sn`, `hh`, `cp`, `909`, `808bd`, `808hc`, `808oh`, `gabba`, `
 pack has no bank namespacing. Calling `.bank(...)` changes the sample lookup to
 `bank + "_" + sampleName` (e.g. `RolandTR909_bd`), which does not exist in this pack. The
 pattern will still evaluate and still "play" — the failure is **silent**: no error, just
-missing audio. Only ever pass a plain `s("...")` name that appears in the sample vocabulary list
-below. If the genome's `drumBank` gene says `TR909`, `TR808`, etc., treat that as a **style
-cue for which sample names to pick** (e.g. prefer the `808*` family for a TR808 feel, or `909`
-for a TR909 kick), never as a literal `.bank()` argument.
+missing audio. Only ever pass a plain `s("...")` / `.sound("...")` name that appears in the
+sample vocabulary list below — never a `.bank(...)` argument.
+
+The genome's `leadSound` gene (`supersaw`/`saw`/`square`/`triangle`/`pluck`) is different: it is
+the **literal** `.sound(...)` argument for the melody/lead layer, not a style cue to interpret —
+write it exactly as given, e.g. `leadSound: "supersaw"` means `.sound("supersaw")`. Four of its
+five values are synth oscillator voices (registered via `registerSynthSounds()`); `pluck` is a
+`dirt-samples` sample. Both resolve the same way through the sample vocabulary list below.
 
 ## Output contract
 

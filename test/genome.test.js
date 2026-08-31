@@ -30,13 +30,13 @@ describe('schema: validateGenome', () => {
   it('accepts a valid genome', () => {
     const genome = {
       bpm: 130,
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       density: 0.5,
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     const result = validateGenome(genome);
     expect(result.valid).toBe(true);
@@ -45,13 +45,13 @@ describe('schema: validateGenome', () => {
   it('rejects a genome missing a gene', () => {
     const genome = {
       bpm: 130,
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       // missing density
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     const result = validateGenome(genome);
     expect(result.valid).toBe(false);
@@ -60,13 +60,13 @@ describe('schema: validateGenome', () => {
   it('rejects a genome with extra genes', () => {
     const genome = {
       bpm: 130,
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       density: 0.5,
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
       extraGene: 'oops',
     };
     const result = validateGenome(genome);
@@ -76,13 +76,13 @@ describe('schema: validateGenome', () => {
   it('rejects an out-of-range int', () => {
     const genome = {
       bpm: 160, // max is 150
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       density: 0.5,
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     const result = validateGenome(genome);
     expect(result.valid).toBe(false);
@@ -92,13 +92,13 @@ describe('schema: validateGenome', () => {
   it('rejects an out-of-range float', () => {
     const genome = {
       bpm: 130,
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       density: 1.5, // max is 1.0
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     const result = validateGenome(genome);
     expect(result.valid).toBe(false);
@@ -109,12 +109,12 @@ describe('schema: validateGenome', () => {
     const genome = {
       bpm: 130,
       style: 'unknown-style',
-      drumBank: 'TR808',
+      leadSound: 'saw',
       density: 0.5,
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     const result = validateGenome(genome);
     expect(result.valid).toBe(false);
@@ -126,13 +126,13 @@ describe('schema: hashGenome', () => {
   it('returns a 16-character hex string', () => {
     const genome = {
       bpm: 130,
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       density: 0.5,
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     const hash = hashGenome(genome);
     expect(hash).toMatch(/^[0-9a-f]{16}$/);
@@ -141,22 +141,22 @@ describe('schema: hashGenome', () => {
   it('produces the same hash regardless of key order in input', () => {
     const genome1 = {
       bpm: 130,
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       density: 0.5,
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     const genome2 = {
-      grit: 0.2,
+      brightness: 0.2,
       bpm: 130,
       space: 0.3,
-      style: 'acid',
+      style: 'progressive',
       density: 0.5,
-      drumBank: 'TR808',
-      bassCharacter: 'acid303',
+      leadSound: 'saw',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
     };
     expect(hashGenome(genome1)).toBe(hashGenome(genome2));
@@ -165,23 +165,23 @@ describe('schema: hashGenome', () => {
   it('produces different hashes for different genomes', () => {
     const genome1 = {
       bpm: 130,
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       density: 0.5,
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     const genome2 = {
       bpm: 131,
-      style: 'acid',
-      drumBank: 'TR808',
+      style: 'progressive',
+      leadSound: 'saw',
       density: 0.5,
-      bassCharacter: 'acid303',
+      bassCharacter: 'rolling-16th',
       harmonicMood: 'dorian',
       space: 0.3,
-      grit: 0.2,
+      brightness: 0.2,
     };
     expect(hashGenome(genome1)).not.toBe(hashGenome(genome2));
   });
@@ -200,14 +200,14 @@ describe('seeds: SEED_GENOMES', () => {
     const styles = new Set(SEED_GENOMES.map((g) => g.style));
     expect(styles.size).toBe(8);
     expect([...styles].sort()).toEqual([
-      'acid',
-      'ambient',
-      'breaks',
-      'dub',
-      'hardgroove',
-      'industrial',
-      'melodic',
-      'minimal',
+      'anthem',
+      'deep',
+      'dreamy',
+      'hard-dance',
+      'progressive',
+      'psy',
+      'tech-trance',
+      'uplifting',
     ]);
   });
 });
@@ -295,7 +295,7 @@ describe('crossover: BLX-α', () => {
 
   it('categorical genes use uniform crossover', () => {
     const rng = new SeededRandom(42);
-    const parentA = { ...SEED_GENOMES[0], bassCharacter: 'acid303' };
+    const parentA = { ...SEED_GENOMES[0], bassCharacter: 'rolling-16th' };
     const parentB = { ...SEED_GENOMES[1], bassCharacter: 'sub-drone' };
 
     const childValues = new Set();
@@ -306,7 +306,7 @@ describe('crossover: BLX-α', () => {
 
     // Should only contain one of the parent values
     expect(childValues.size).toBeLessThanOrEqual(2);
-    expect(['acid303', 'sub-drone']).toContain([...childValues][0]);
+    expect(['rolling-16th', 'sub-drone']).toContain([...childValues][0]);
   });
 });
 

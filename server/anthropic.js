@@ -31,10 +31,16 @@ import { validatePattern } from '../src/validate.js';
 import { extractSoundNames, checkSoundNames } from '../src/soundCheck.js';
 import { hashGenome } from '../src/genome/schema.js';
 import { renderFallback } from '../src/audio/fallback.js';
-import { buildUserMessage } from '../src/llm/prompt.js';
+import { sanitizePattern } from '../src/audio/sanitize.js';
+import { buildFoundationUserMessage, buildMelodyUserMessage } from '../src/llm/prompt.js';
 
 // Never substitute a different model — PLAN.md §5 chose this deliberately for cost
-// (~$0.004/section, ~25¢/hour at a steady cadence).
+// (~$0.004/section/call, ~25¢/hour at a steady cadence for ONE call. Section generation is now
+// TWO sequential calls — see the "TWO-CALL SECTION GENERATION" note on renderSection() below —
+// so the realistic per-section figure is roughly double that at the token level, but call B's
+// system prefix is a cache READ (0.1x the base input price), so the actual marginal cost of the
+// second call is small: mostly its own (short) output tokens plus a cheap cache-read charge for
+// re-presenting the prefix. Never substitute a different model for either call.
 export const MODEL = 'claude-haiku-4-5';
 export const MAX_TOKENS = 1200;
 export const TEMPERATURE = 1.0;
@@ -123,22 +129,130 @@ export async function callHaiku({ client, systemPrefix, userMessage }) {
 }
 
 /**
- * The full retry ladder for one section: generate -> stage 1 -> stage 2 -> one retry (with the
- * specific failure named) -> memoised code for this genome hash -> style fallback template.
- * Never throws on a bad LLM response — always resolves to *something* playable, per PLAN.md's
- * "never let the deadline pass with nothing queued".
+ * Run one "generate -> sanitize -> stage 1 -> stage 2" attempt loop (up to two tries: the
+ * initial generation and the ONE retry PLAN.md §5 allows), for whichever call is passed in via
+ * `buildUserMessage`. Shared by both the FOUNDATION and MELODY halves of `renderSection` below —
+ * the only difference between the two calls is which `buildUserMessage` function is passed and
+ * which code gets validated (`codeToValidate`), so the retry/attempt/validate bookkeeping lives
+ * here exactly once.
+ *
+ * @param {object} args
+ * @param {string} args.callLabel - 'foundation' | 'melody', recorded on each attempt for logging
+ * @param {string} args.systemPrefix
+ * @param {(req: {systemPrefix: string, userMessage: string}) => Promise<{text: string, usage: object}>} args.callModel
+ * @param {(retryFeedback: object|null) => string} args.buildUserMessage - given the previous
+ *   attempt's failure (or null on the first try), returns this attempt's volatile user message
+ * @param {(rawModelCode: string) => string} [args.codeToValidate] - maps the sanitized code the
+ *   model just returned into the code that actually gets run through stage 1 / stage 2 (identity
+ *   for FOUNDATION; wraps into the combined `stack(foundation, melody)` for MELODY)
+ * @param {number} [args.cycles]
+ * @returns {Promise<{
+ *   ok: boolean,
+ *   code: string|null,          // the model's own sanitized output (not codeToValidate's wrapping)
+ *   validatedCode: string|null, // what actually passed validation (== codeToValidate(code) on success)
+ *   attempts: Array<{call: string, userMessage: string, code: string, usage: object}>,
+ *   retried: boolean,
+ *   lastFailure: {stage: 'stage1'|'stage2', reason?: string, missing?: string[]}|null,
+ * }>}
+ */
+async function runCallWithRetry({
+  callLabel,
+  systemPrefix,
+  callModel,
+  buildUserMessage,
+  codeToValidate = (code) => code,
+  cycles = 4,
+}) {
+  const attempts = [];
+  let retryFeedback = null;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const userMessage = buildUserMessage(retryFeedback);
+    const { text, usage } = await callModel({ systemPrefix, userMessage });
+    // Clamp effect parameters BEFORE validating, so the code that gets validated, stored, and
+    // played is the same code. The prompt states these ranges, but a prompt is a request; this
+    // is the guarantee. See src/audio/sanitize.js for why unbounded values are not merely ugly
+    // but corrupt the fitness signal.
+    const rawCode = stripMarkdownFences(text);
+    const { code, adjustments } = sanitizePattern(rawCode);
+    if (adjustments.length) {
+      console.warn(
+        '[sanitize] clamped %d effect arg(s) (%s call): %s',
+        adjustments.length,
+        callLabel,
+        adjustments.map((a) => `${a.effect} ${a.from}->${a.to}`).join(', '),
+      );
+    }
+    attempts.push({ call: callLabel, userMessage, code, usage });
+
+    const candidate = sanitizePattern(codeToValidate(code)).code;
+    const stage1 = await validatePattern(candidate, { cycles });
+    if (!stage1.ok) {
+      retryFeedback = { stage: 'stage1', reason: stage1.reason };
+      continue;
+    }
+
+    const names = extractSoundNames(stage1.pattern, { cycles });
+    const stage2 = checkSoundNames(names);
+    if (!stage2.ok) {
+      retryFeedback = { stage: 'stage2', missing: stage2.missing };
+      continue;
+    }
+
+    return { ok: true, code, validatedCode: candidate, attempts, retried: attempt > 0, lastFailure: null };
+  }
+
+  return { ok: false, code: null, validatedCode: null, attempts, retried: true, lastFailure: retryFeedback };
+}
+
+/**
+ * Combine the FOUNDATION and MELODY calls' outputs into the one pattern that actually plays.
+ * @param {string} foundationCode
+ * @param {string} melodyCode
+ * @returns {string}
+ */
+function combineFoundationAndMelody(foundationCode, melodyCode) {
+  return `stack(\n  ${foundationCode},\n  ${melodyCode}\n)`;
+}
+
+/**
+ * Render one section via TWO sequential Haiku calls (the split that replaced the original
+ * single-call design — see the "TWO-CALL SECTION GENERATION" note at the top of
+ * src/llm/prompt.js for why: one call asked to produce an entire section reliably produced mush
+ * with no discernible beat).
+ *
+ *   Call A — FOUNDATION: drums + a simple chord progression, at most one movement element.
+ *   Call B — MELODY: given Call A's validated code as context, one monophonic line on top.
+ *   Combined as `stack(foundationCode, melodyCode)`.
+ *
+ * Both calls share the exact same byte-identical `systemPrefix` (load-bearing for the prompt
+ * cache — see src/llm/prompt.js's header) and go through the SAME two-stage validation
+ * (validatePattern / checkSoundNames) with the SAME one-retry-then-give-up ladder PLAN.md §5
+ * specifies, via `runCallWithRetry` above. What differs from the original single-call ladder is
+ * what happens on total failure of each half — PLAN.md's "never let the deadline pass with
+ * nothing queued" still holds, but now in two tiers:
+ *
+ *   - FOUNDATION fails twice -> skip MELODY entirely, fall back to memoised code for this exact
+ *     genome hash, else the style fallback template (identical to the original single-call
+ *     fallback path).
+ *   - MELODY fails twice (FOUNDATION already validated and known-good) -> ship the FOUNDATION
+ *     ALONE, source 'llm'. A section with no melody is still perfectly listenable; no section is
+ *     not. This is deliberately NOT a fallback-tier result — the foundation genuinely is a valid
+ *     LLM-rendered section, just a thinner one than intended.
  *
  * `callModel` is injected (rather than this module constructing the Anthropic client itself) so
- * the ladder's control flow — retry-then-fallback, retry-prompt content — is fully testable
- * without any network access or API cost. The real path passes
- * `({systemPrefix, userMessage}) => callHaiku({client, systemPrefix, userMessage})`.
+ * the ladder's control flow is fully testable without any network access or API cost. The real
+ * path passes `({systemPrefix, userMessage}) => callHaiku({client, systemPrefix, userMessage})`
+ * for BOTH calls — same function, same client, same cached prefix; only the volatile user
+ * message differs between them.
  *
  * @param {object} args
  * @param {object} args.genome - target genome for this section (already validated by the caller)
  * @param {object|null} [args.previousGenome]
- * @param {string|null} [args.previousCode]
+ * @param {string|null} [args.previousCode] - previous section's COMBINED code, for continuity
  * @param {number} [args.barCount]
- * @param {string} args.systemPrefix - the cached prefix, built once by src/llm/prompt.js
+ * @param {string} args.systemPrefix - the cached prefix, built once by src/llm/prompt.js, shared
+ *   byte-for-byte across both calls
  * @param {(req: {systemPrefix: string, userMessage: string}) => Promise<{text: string, usage: object}>} args.callModel
  * @param {(genomeHash: string) => string|null} [args.memoLookup] - PLAN.md #9: a deadline
  *   safety net only, never the normal path.
@@ -147,7 +261,8 @@ export async function callHaiku({ client, systemPrefix, userMessage }) {
  *   code: string,
  *   source: 'llm'|'cache'|'fallback',
  *   retried: boolean,
- *   attempts: Array<{userMessage: string, code: string, usage: object}>,
+ *   melodyDropped: boolean,
+ *   attempts: Array<{call: string, userMessage: string, code: string, usage: object}>,
  *   lastFailure?: {stage: 'stage1'|'stage2', reason?: string, missing?: string[]},
  * }>}
  */
@@ -164,46 +279,77 @@ export async function renderSection({
   if (!systemPrefix) throw new Error('renderSection requires systemPrefix');
   if (typeof callModel !== 'function') throw new Error('renderSection requires callModel');
 
-  const attempts = [];
-  let retryFeedback = null;
+  // ---- Call A: FOUNDATION ----
+  const foundation = await runCallWithRetry({
+    callLabel: 'foundation',
+    systemPrefix,
+    callModel,
+    cycles,
+    buildUserMessage: (retryFeedback) =>
+      buildFoundationUserMessage({ genome, previousGenome, previousCode, barCount, retryFeedback }),
+  });
 
-  // Exactly two attempts: the initial generation, and the ONE retry PLAN.md §5 allows.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const userMessage = buildUserMessage({
-      genome,
-      previousGenome,
-      previousCode,
-      barCount,
-      retryFeedback,
-    });
-    const { text, usage } = await callModel({ systemPrefix, userMessage });
-    const code = stripMarkdownFences(text);
-    attempts.push({ userMessage, code, usage });
-
-    const stage1 = await validatePattern(code, { cycles });
-    if (!stage1.ok) {
-      retryFeedback = { stage: 'stage1', reason: stage1.reason };
-      continue;
+  if (!foundation.ok) {
+    // FOUNDATION itself failed both attempts -> skip MELODY entirely and fall back, exactly like
+    // the original single-call ladder: memoised code for this genome hash, else the style
+    // template. Never let the deadline pass with nothing queued.
+    const hash = hashGenome(genome);
+    const memoCode = memoLookup(hash);
+    if (memoCode) {
+      return {
+        code: memoCode,
+        source: 'cache',
+        retried: true,
+        melodyDropped: false,
+        attempts: foundation.attempts,
+        lastFailure: foundation.lastFailure,
+      };
     }
-
-    const names = extractSoundNames(stage1.pattern, { cycles });
-    const stage2 = checkSoundNames(names);
-    if (!stage2.ok) {
-      retryFeedback = { stage: 'stage2', missing: stage2.missing };
-      continue;
-    }
-
-    return { code, source: 'llm', retried: attempt > 0, attempts };
+    const fallbackCode = renderFallback(genome);
+    return {
+      code: fallbackCode,
+      source: 'fallback',
+      retried: true,
+      melodyDropped: false,
+      attempts: foundation.attempts,
+      lastFailure: foundation.lastFailure,
+    };
   }
 
-  // Both attempts failed validation. Memoised code for this exact genome is the deadline
-  // safety net (PLAN.md decision #9 — never the normal path); the style fallback template is
-  // the last resort, guaranteed by test/fallback.test.js to pass both stages for every style.
-  const hash = hashGenome(genome);
-  const memoCode = memoLookup(hash);
-  if (memoCode) {
-    return { code: memoCode, source: 'cache', retried: true, attempts, lastFailure: retryFeedback };
+  // ---- Call B: MELODY ----
+  const foundationCode = foundation.validatedCode;
+  const melody = await runCallWithRetry({
+    callLabel: 'melody',
+    systemPrefix,
+    callModel,
+    cycles,
+    buildUserMessage: (retryFeedback) =>
+      buildMelodyUserMessage({ genome, foundationCode, barCount, retryFeedback }),
+    codeToValidate: (melodyCode) => combineFoundationAndMelody(foundationCode, melodyCode),
+  });
+
+  const attempts = [...foundation.attempts, ...melody.attempts];
+
+  if (!melody.ok) {
+    // MELODY failed both attempts, but FOUNDATION already validated on its own — ship it alone
+    // rather than dropping the whole section to a fallback template. A section with no melody is
+    // still perfectly listenable; no section is not (PLAN.md's "never let the deadline pass with
+    // nothing queued", applied one tier down).
+    return {
+      code: foundationCode,
+      source: 'llm',
+      retried: true,
+      melodyDropped: true,
+      attempts,
+      lastFailure: melody.lastFailure,
+    };
   }
-  const fallbackCode = renderFallback(genome);
-  return { code: fallbackCode, source: 'fallback', retried: true, attempts, lastFailure: retryFeedback };
+
+  return {
+    code: melody.validatedCode,
+    source: 'llm',
+    retried: foundation.retried || melody.retried,
+    melodyDropped: false,
+    attempts,
+  };
 }

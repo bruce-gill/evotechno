@@ -12,17 +12,17 @@ export function renderArchive(archive, blindMode = false) {
       const fitness = (item.fitness ?? 0).toFixed(2);
       const genome = item.genome || {};
       const style = genome.style || '?';
-      const drumBank = genome.drumBank || '?';
+      const leadSound = genome.leadSound || '?';
       const bpm = genome.bpm ?? '?';
 
       if (blindMode) {
         return `<div style="padding: 0.3rem 0; font-family: monospace; font-size: 0.8rem;">
-          #${idx + 1} fitness ${fitness} — ${style} / ${drumBank}
+          #${idx + 1} fitness ${fitness} — ${style} / ${leadSound}
         </div>`;
       }
 
       return `<div style="padding: 0.3rem 0; font-family: monospace; font-size: 0.8rem;">
-        #${idx + 1} fitness ${fitness} — ${bpm}bpm ${style} ${drumBank}
+        #${idx + 1} fitness ${fitness} — ${bpm}bpm ${style} ${leadSound}
       </div>`;
     })
     .join('');

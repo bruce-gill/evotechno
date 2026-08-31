@@ -154,7 +154,7 @@ describe('Phase 4 Acceptance Criteria', () => {
       const store = createDb(dbPath);
 
       // Genome A (seed)
-      const genomA = { bpm: 120, style: 'dub', drumBank: 'TR909', density: 0.5, bassCharacter: 'acid303', harmonicMood: 'minor', space: 0.3, grit: 0.2 };
+      const genomA = { bpm: 128, style: 'deep', leadSound: 'triangle', density: 0.5, bassCharacter: 'sub-drone', harmonicMood: 'minor', space: 0.3, brightness: 0.2 };
       const sectionA1 = store.insertSection({
         genomeHash: 'hashA',
         genomeJson: JSON.stringify(genomA),
@@ -182,7 +182,7 @@ describe('Phase 4 Acceptance Criteria', () => {
       });
 
       // Genome B (different)
-      const genomeB = { bpm: 130, style: 'acid', drumBank: 'TR808', density: 0.7, bassCharacter: 'sub-drone', harmonicMood: 'phrygian', space: 0.5, grit: 0.4 };
+      const genomeB = { bpm: 138, style: 'uplifting', leadSound: 'supersaw', density: 0.7, bassCharacter: 'sub-drone', harmonicMood: 'dorian', space: 0.5, brightness: 0.4 };
       const sectionB1 = store.insertSection({
         genomeHash: 'hashB',
         genomeJson: JSON.stringify(genomeB),
