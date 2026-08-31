@@ -35,7 +35,12 @@ CREATE TABLE IF NOT EXISTS sections (
   operator     TEXT NOT NULL,     -- 'seed' | 'mutate' | 'crossover' | 'random'
   started_at   INTEGER NOT NULL,
   blind_mode   INTEGER NOT NULL,
-  usage_json   TEXT                -- Phase 4: API usage data as JSON (optional, for cost tracking)
+  usage_json   TEXT,               -- Phase 4: API usage data as JSON (optional, for cost tracking)
+  role         TEXT                -- arrangement role this section was rendered under (see
+                                   -- src/arrangement/plan.js); NULL for sections predating the
+                                   -- planner. Recorded so fitness can separate "bad genome"
+                                   -- from "bad place in the arc" — a skipped breakdown may be
+                                   -- a vote against either.
 );
 
 CREATE TABLE IF NOT EXISTS events (            -- APPEND ONLY. Never UPDATE, never DELETE.
@@ -80,6 +85,9 @@ function migrate(db) {
   if (!columns.has('usage_json')) {
     db.exec('ALTER TABLE sections ADD COLUMN usage_json TEXT');
   }
+  if (!columns.has('role')) {
+    db.exec('ALTER TABLE sections ADD COLUMN role TEXT');
+  }
 }
 
 export function createDb(dbPath = DEFAULT_DB_PATH) {
@@ -92,8 +100,8 @@ export function createDb(dbPath = DEFAULT_DB_PATH) {
   migrate(db);
 
   const insertSectionStmt = db.prepare(`
-    INSERT INTO sections (genome_hash, genome_json, code, source, parent_a, parent_b, operator, started_at, blind_mode, usage_json)
-    VALUES (@genomeHash, @genomeJson, @code, @source, @parentA, @parentB, @operator, @startedAt, @blindMode, @usageJson)
+    INSERT INTO sections (genome_hash, genome_json, code, source, parent_a, parent_b, operator, started_at, blind_mode, usage_json, role)
+    VALUES (@genomeHash, @genomeJson, @code, @source, @parentA, @parentB, @operator, @startedAt, @blindMode, @usageJson, @role)
   `);
   const insertEventStmt = db.prepare(`
     INSERT INTO events (section_id, type, offset_ms, created_at)
@@ -116,6 +124,7 @@ export function createDb(dbPath = DEFAULT_DB_PATH) {
         startedAt: row.startedAt,
         blindMode: row.blindMode ? 1 : 0,
         usageJson: row.usageJson ? JSON.stringify(row.usageJson) : null,
+        role: row.role ?? null,
       });
       return Number(info.lastInsertRowid);
     },

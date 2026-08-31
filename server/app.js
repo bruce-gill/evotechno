@@ -25,8 +25,18 @@ import { fileURLToPath } from 'node:url';
 import { samples, soundMap, registerSynthSounds } from '@strudel/webaudio';
 import { validateGenome, hashGenome } from '../src/genome/schema.js';
 import { buildCachedPrefix } from '../src/llm/prompt.js';
+import { deterministicArc, ROLE_NAMES } from '../src/arrangement/plan.js';
 import { readVendoredSampleNames } from './vendoredSamples.js';
-import { createAnthropicClient, callHaiku, renderSection, estimateCost, MODEL } from './anthropic.js';
+import {
+  createAnthropicClient,
+  callHaiku,
+  callPlannerModel,
+  renderSection,
+  planArc,
+  estimateCost,
+  MODEL,
+  PLANNER_MODEL,
+} from './anthropic.js';
 import { createDb } from './db.js';
 import { sectionFitness, geneMarginals } from '../src/fitness.js';
 
@@ -86,6 +96,9 @@ export async function createApp({
   cheatSheetText = null,
   client = null,
   callModel = null,
+  // No default: omitted means "make real planner calls", explicit null means "deterministic
+  // arc only" (how tests opt out without a credential).
+  callPlanner,
   memoStore = new Map(),
   dbPath = ':memory:',
   db = null,
@@ -118,6 +131,15 @@ export async function createApp({
     (({ systemPrefix: sp, userMessage }) =>
       callHaiku({ client: anthropicClient, systemPrefix: sp, userMessage }));
 
+  // The arrangement planner (src/arrangement/plan.js) runs on a larger model, far less often.
+  // `callPlanner: null` disables it explicitly, which is how a test asks for the deterministic
+  // arc without a credential; omitting it entirely gets the real call.
+  const plannerCaller =
+    callPlanner === undefined
+      ? ({ model, maxTokens, system, userMessage }) =>
+          callPlannerModel({ client: anthropicClient, model, maxTokens, system, userMessage })
+      : callPlanner;
+
   // Phase 3 write path (PLAN.md §4 schema; scope note in the file header of server/db.js).
   // `db` lets a test build its own createDb(':memory:') and inspect rows directly afterward;
   // otherwise this opens (or creates) the real on-disk store at DEFAULT_DB_PATH.
@@ -127,7 +149,13 @@ export async function createApp({
   app.use(express.json());
 
   app.post('/api/render', async (req, res) => {
-    const { genome, previousGenome = null, previousCode = null, barCount = 32 } = req.body ?? {};
+    const {
+      genome,
+      previousGenome = null,
+      previousCode = null,
+      barCount = 32,
+      role = null,
+    } = req.body ?? {};
     const check = validateGenome(genome);
     if (!check.valid) {
       res.status(400).json({ error: 'invalid genome', reason: check.reason, gene: check.gene });
@@ -140,6 +168,7 @@ export async function createApp({
         previousGenome,
         previousCode,
         barCount,
+        role,
         systemPrefix,
         callModel: modelCaller,
         memoLookup: (hash) => memoStore.get(hash) ?? null,
@@ -187,6 +216,7 @@ export async function createApp({
       startedAt,
       blindMode = false,
       usage = null,
+      role = null,
     } = req.body ?? {};
 
     const check = validateGenome(genome);
@@ -210,6 +240,10 @@ export async function createApp({
       res.status(400).json({ error: 'startedAt (epoch ms) is required' });
       return;
     }
+    if (role !== null && !ROLE_NAMES.includes(role)) {
+      res.status(400).json({ error: 'invalid role', allowed: ROLE_NAMES });
+      return;
+    }
 
     try {
       const id = store.insertSection({
@@ -221,6 +255,7 @@ export async function createApp({
         parentB,
         operator,
         startedAt,
+        role,
         blindMode: Boolean(blindMode),
         usageJson: usage,
       });
@@ -252,6 +287,42 @@ export async function createApp({
       res.json({ id });
     } catch (err) {
       res.status(500).json({ error: 'insert failed', message: err?.message ?? String(err) });
+    }
+  });
+
+  // Plan the arrangement arc for the next N sections. Separate from /api/render because it runs
+  // on a different cadence (once per plan, not once per section) and a different model — and
+  // because it must never block a render: the client asks for a plan ahead of time and always
+  // has the deterministic arc if this is slow or fails.
+  app.post('/api/plan', async (req, res) => {
+    const { length = 8, recent = [], startIndex = 0 } = req.body ?? {};
+    if (!Number.isFinite(length) || length < 1 || length > 32) {
+      res.status(400).json({ error: 'length must be between 1 and 32' });
+      return;
+    }
+    try {
+      const result = await planArc({
+        length,
+        recent: Array.isArray(recent) ? recent : [],
+        startIndex: Number.isFinite(startIndex) ? startIndex : 0,
+        callPlanner: plannerCaller,
+      });
+      // Not persisted: /api/state totals cost from sections.usage_json, and a plan is not a
+      // section. Planner spend is reported here per call and is ~1/16th the cadence of a
+      // render, so it is a small correction to the headline figure rather than part of it.
+      const estimatedCostUsd = result.usage
+        ? estimateCost(result.usage, { model: PLANNER_MODEL })
+        : 0;
+      res.json({
+        plan: result.plan,
+        source: result.source,
+        reason: result.reason ?? null,
+        estimatedCostUsd,
+      });
+    } catch (err) {
+      // planArc already swallows planner failures into the deterministic arc, so reaching here
+      // means something structural broke. Still answer with a usable arc rather than a 500.
+      res.json({ plan: deterministicArc(length, startIndex), source: 'default', reason: String(err?.message ?? err), estimatedCostUsd: 0 });
     }
   });
 

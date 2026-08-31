@@ -16,11 +16,17 @@
  * @param {number} [args.barCount]
  * @returns {Promise<{code:string, source:'llm'|'cache'|'fallback', retried:boolean, usage:object[], estimatedCostUsd:number}>}
  */
-export async function renderSection({ genome, previousGenome = null, previousCode = null, barCount = 32 }) {
+export async function renderSection({
+  genome,
+  previousGenome = null,
+  previousCode = null,
+  barCount = 32,
+  role = null,
+}) {
   const res = await fetch('/api/render', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ genome, previousGenome, previousCode, barCount }),
+    body: JSON.stringify({ genome, previousGenome, previousCode, barCount, role }),
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -46,11 +52,33 @@ export async function renderSection({ genome, previousGenome = null, previousCod
  * @param {Array|object|null} [args.usage] - API usage data for cost tracking
  * @returns {Promise<number>} the new sections row id
  */
-export async function recordSection({ genome, code, source, parentA, parentB, operator, startedAt, blindMode, usage = null }) {
+export async function recordSection({
+  genome,
+  code,
+  source,
+  parentA,
+  parentB,
+  operator,
+  startedAt,
+  blindMode,
+  usage = null,
+  role = null,
+}) {
   const res = await fetch('/api/sections', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ genome, code, source, parentA, parentB, operator, startedAt, blindMode, usage }),
+    body: JSON.stringify({
+      genome,
+      code,
+      source,
+      parentA,
+      parentB,
+      operator,
+      startedAt,
+      blindMode,
+      usage,
+      role,
+    }),
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -98,6 +126,28 @@ export async function getState() {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     throw new Error(`GET /api/state failed (${res.status}): ${body.error ?? res.statusText}`);
+  }
+  return res.json();
+}
+
+/**
+ * POST /api/plan — ask the server for the arrangement arc covering the next `length` sections.
+ *
+ * Never on the critical path: the loop always has the deterministic arc, so this only ever
+ * upgrades the shape. Callers should not await it before rendering.
+ *
+ * @param {{length?: number, startIndex?: number, recent?: Array<object>}} args
+ * @returns {Promise<{plan: string[], source: 'llm'|'default', reason: string|null, estimatedCostUsd: number}>}
+ */
+export async function planArc({ length = 8, startIndex = 0, recent = [] }) {
+  const res = await fetch('/api/plan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ length, startIndex, recent }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(`POST /api/plan failed (${res.status}): ${body.error ?? res.statusText}`);
   }
   return res.json();
 }

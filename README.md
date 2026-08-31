@@ -100,6 +100,28 @@ Two things happen to the pattern that the model doesn't write itself
   `startCycle % 4` happens to land on. Canonical stored code stays section-relative, which is what
   keeps the memo cache reusable.
 
+### Arrangement: the arc across sections
+
+A drop only lands because the sections before it held back, and that is not expressible inside one
+section. `src/arrangement/plan.js` defines six roles — `intro`, `build`, `drop`, `sustain`,
+`breakdown`, `outro` — each with an energy and a concrete kick treatment (a `breakdown` has no kick
+at all; an `outro` is half-time). A *plan* is an array of roles covering the next 8 sections, and
+the role is handed to the renderer alongside the genome.
+
+The split is deliberate: **the plan owns the arc, the GA still owns the sound.** The planner never
+picks genomes.
+
+Plans come from `POST /api/plan`, which runs a larger model (`claude-opus-5`) over recent sections
+and the fitness each earned — roughly once per 8 sections, about $0.0015/section amortised. It is
+never on the critical path: the loop holds a deterministic arc, refreshes ahead of time
+fire-and-forget, and a planner that is absent, slow, or broken is completely invisible. A plan that
+is malformed — or merely flat, with no real dynamic range — is rejected wholesale rather than
+repaired.
+
+Every section records the role it was rendered under, because a skipped breakdown may be a vote
+against the genome *or* against the plan putting a breakdown there, and that distinction is
+impossible to recover later.
+
 ### Fitness
 
 A pure function over an append-only event log, so retuning recomputes the entire history:
@@ -115,7 +137,9 @@ Gene marginals are correlational only — they bias mutation and display, never 
 ```
 src/
   genome/      schema, seeds, mutation, crossover, archive
+  arrangement/plan.js  section roles, the deterministic arc, plan validation
   llm/prompt.js  the cached system prefix + the two per-call user messages
+  llm/planner.js the arrangement planner's prompt and response parsing
   audio/       sanitize (clamps), structure (stage 3), arrange (envelope + phase), fallback
   sectionLoop.js  the deadline/swap/retry state machine
   audioEngine.js  Strudel repl, bar-boundary swap, cps ramp
@@ -129,7 +153,7 @@ docs/          Strudel cheat sheet + vendored sample names (both feed the prompt
 ## Testing
 
 ```bash
-npm test          # 195 tests, hermetic — no network, no credentials
+npm test          # 219 tests, hermetic — no network, no credentials
 npm run test:live # opt-in, billed: real API calls, exact token counts, sample-pack drift
 ```
 

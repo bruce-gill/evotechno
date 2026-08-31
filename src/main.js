@@ -11,7 +11,14 @@
 
 import { getRepl, runAtNextBarBoundary, rampCps, bpmToCps } from './audioEngine.js';
 import { withSectionPhase } from './audio/arrange.js';
-import { renderSection as apiRenderSection, recordSection as apiRecordSection, recordEvent as apiRecordEvent, getState } from './api.js';
+import {
+  renderSection as apiRenderSection,
+  recordSection as apiRecordSection,
+  recordEvent as apiRecordEvent,
+  planArc as apiPlanArc,
+  getState,
+} from './api.js';
+import { deterministicArc } from './arrangement/plan.js';
 import { renderFallback } from './audio/fallback.js';
 import { SectionLoop } from './sectionLoop.js';
 import { Archive } from './genome/archive.js';
@@ -97,6 +104,20 @@ async function renderSectionFn(args) {
   }
 }
 
+/**
+ * Ask the server for the next stretch of arrangement arc. Mirrors renderSectionFn's discipline:
+ * a failure here is never fatal, because the loop already holds the deterministic arc and only
+ * adopts what this returns if it arrives. Never awaited on the critical path.
+ */
+async function planArcFn({ length, startIndex, recent }) {
+  try {
+    return await apiPlanArc({ length, startIndex, recent });
+  } catch (err) {
+    log(`[warn] plan request failed (${err?.message ?? err}); keeping the deterministic arc`);
+    return { plan: deterministicArc(length, startIndex), source: 'default' };
+  }
+}
+
 async function checkServerReachable() {
   try {
     const res = await fetch('/api/health');
@@ -138,6 +159,7 @@ startBtn.addEventListener('click', async () => {
       archive,
       blindMode,
       renderSectionFn,
+      planArcFn,
       fallbackRenderFn: renderFallback,
       recordSectionFn: apiRecordSection,
       recordEventFn: apiRecordEvent,

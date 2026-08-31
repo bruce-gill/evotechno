@@ -36,11 +36,19 @@ import { crossover } from './genome/crossover.js';
 import { mutate, makeGaussianSampler, adaptiveMutationRate } from './genome/mutate.js';
 import { hashGenome } from './genome/schema.js';
 import { sectionFitness, geneMarginals } from './fitness.js';
+import { deterministicArc, roleAt } from './arrangement/plan.js';
 
 const RANDOM_RATE = 0.1; // PLAN.md #7: 10% random exploration
 const CROSSOVER_RATE = 0.3; // cumulative: 0.1 random + 0.2 crossover
 const BLX_ALPHA = 0.3; // PLAN.md #12
 const MARGINALS_WINDOW_SECTIONS = 3; // how many recently-completed sections feed adaptiveMutationRate
+
+// How many sections one arrangement plan covers, and how many before it runs out we start
+// fetching the next one. The refresh is fired well ahead and is never awaited on the critical
+// path: there is ALWAYS a valid role available from the deterministic arc, so a slow or failed
+// planner call costs nothing but a less interesting shape (src/arrangement/plan.js).
+const PLAN_LENGTH = 8;
+const PLAN_REFRESH_LEAD = 3;
 
 export class SectionLoop {
   /**
@@ -82,6 +90,8 @@ export class SectionLoop {
     this.recordEventFn = deps.recordEventFn;
     this.playPatternFn = deps.playPatternFn;
     this.scheduleBoundarySwap = deps.scheduleBoundarySwap;
+    // Optional. Omitted or null -> the deterministic arc only, with no planner calls at all.
+    this.planArcFn = deps.planArcFn ?? null;
     this._now = deps.now ?? (() => Date.now());
     // MUST be bound to globalThis. In the browser, setTimeout/clearTimeout are
     // WebIDL methods on Window and throw "Illegal invocation" when invoked with
@@ -105,6 +115,11 @@ export class SectionLoop {
     this._sectionCounter = 0;
     this._history = { sections: [], events: [] }; // local mirrors, for GA math only (not the DB)
     this.mutationRate = 1.0;
+    // The arrangement plan, and the absolute section index its first entry refers to. Seeded
+    // with the deterministic arc so a role is available before any planner call resolves.
+    this._plan = deterministicArc(PLAN_LENGTH, 0);
+    this._planBase = 0;
+    this._planInFlight = false;
   }
 
   /** Begin playback: cold-starts the archive from SEED_GENOMES if it's empty, plays section 1
@@ -119,6 +134,8 @@ export class SectionLoop {
     }
 
     const genome = this._pickColdStartGenome();
+    const role = this._roleFor(0);
+    this._maybeRefreshPlan(0);
     let code, source;
     try {
       const result = await this.renderSectionFn({
@@ -126,6 +143,7 @@ export class SectionLoop {
         previousGenome: null,
         previousCode: null,
         barCount: this.barsPerSection,
+        role,
       });
       code = result.code;
       source = result.source;
@@ -146,8 +164,10 @@ export class SectionLoop {
       operator: 'seed',
       startedAt,
       blindMode: this.blindMode,
+      role,
     });
     this.currentSection = this._makeSectionState({
+      role,
       genome,
       code,
       source,
@@ -212,10 +232,11 @@ export class SectionLoop {
     return 240000 / bpm; // 1 cycle = 1 bar = 4 beats; cps = bpm/240 (src/patterns.js convention)
   }
 
-  _makeSectionState({ genome, code, source, operator, parentA, parentB, startedAt, sectionIdPromise }) {
+  _makeSectionState({ genome, code, source, operator, parentA, parentB, startedAt, sectionIdPromise, role = null }) {
     this._sectionCounter += 1;
     return {
       localId: this._sectionCounter,
+      role,
       genome,
       code,
       source,
@@ -247,6 +268,57 @@ export class SectionLoop {
     return { genome, operator: 'mutate', parentA: hashGenome(parent), parentB: null };
   }
 
+  /** The arrangement role for absolute section index `n`. Never undefined. */
+  _roleFor(n) {
+    const offset = n - this._planBase;
+    if (offset >= 0 && offset < this._plan.length) return this._plan[offset];
+    return roleAt(this._plan, n);
+  }
+
+  /**
+   * Fetch the next block of plan if section `n` is close to running off the end of the current
+   * one. Fire-and-forget by design — the deterministic arc already covers `n`, so this only ever
+   * upgrades the shape, and a failure is invisible.
+   */
+  _maybeRefreshPlan(n) {
+    if (!this.planArcFn || this._planInFlight) return;
+    const remaining = this._planBase + this._plan.length - n;
+    if (remaining > PLAN_REFRESH_LEAD) return;
+
+    const startIndex = this._planBase + this._plan.length;
+    this._planInFlight = true;
+    Promise.resolve(
+      this.planArcFn({ length: PLAN_LENGTH, startIndex, recent: this._recentForPlanner() }),
+    )
+      .then((result) => {
+        const plan = Array.isArray(result?.plan) ? result.plan : null;
+        // Only adopt it if nothing moved underneath us while the call was in flight.
+        if (plan?.length && startIndex === this._planBase + this._plan.length) {
+          this._plan = plan;
+          this._planBase = startIndex;
+        }
+      })
+      .catch((err) => this._logError('planArcFn rejected; keeping the deterministic arc', err))
+      .finally(() => {
+        this._planInFlight = false;
+      });
+  }
+
+  /** Recent sections with the role they were rendered under and the fitness they earned. */
+  _recentForPlanner() {
+    const recent = this._history.sections.slice(-PLAN_LENGTH);
+    return recent.map((row) => {
+      const events = this._history.events.filter((e) => e.section_id === row.id);
+      let genome = null;
+      try {
+        genome = JSON.parse(row.genome_json);
+      } catch {
+        genome = null;
+      }
+      return { role: row.role ?? null, genome, fitness: sectionFitness(events) };
+    });
+  }
+
   _computeMarginals() {
     if (this._history.sections.length === 0) return null;
     return geneMarginals(this._history.events, this._history.sections);
@@ -262,20 +334,29 @@ export class SectionLoop {
     const candidate = this._chooseCandidate(this.mutationRate, marginals);
     const prevGenome = this.currentSection.genome;
     const prevCode = this.currentSection.code;
+    const nextIndex = this._sectionCounter;
+    const role = this._roleFor(nextIndex);
+    this._maybeRefreshPlan(nextIndex);
 
-    const pendingRecord = { candidate, resolved: null };
+    const pendingRecord = { candidate, role, resolved: null };
     this.renderSectionFn({
       genome: candidate.genome,
       previousGenome: prevGenome,
       previousCode: prevCode,
       barCount: this.barsPerSection,
+      role,
     })
       .then((result) => {
-        pendingRecord.resolved = { code: result.code, source: result.source, usage: result.usage };
+        pendingRecord.resolved = { code: result.code, source: result.source, usage: result.usage, role };
       })
       .catch((err) => {
         this._logError('renderSectionFn rejected during prefetch; using local fallback template', err);
-        pendingRecord.resolved = { code: this.fallbackRenderFn(candidate.genome), source: 'fallback', usage: null };
+        pendingRecord.resolved = {
+          code: this.fallbackRenderFn(candidate.genome),
+          source: 'fallback',
+          usage: null,
+          role,
+        };
       });
     this._pending = pendingRecord;
 
@@ -336,8 +417,10 @@ export class SectionLoop {
       startedAt,
       blindMode: this.blindMode,
       usage: outcome.usage,
+      role: outcome.role ?? null,
     });
     this.currentSection = this._makeSectionState({
+      role: outcome.role ?? null,
       genome: candidate.genome,
       code: outcome.code,
       source: outcome.source,
@@ -372,6 +455,7 @@ export class SectionLoop {
       id: section.localId,
       genome_hash: hashGenome(section.genome),
       genome_json: JSON.stringify(section.genome),
+      role: section.role ?? null,
     });
     for (const e of section.localEvents) {
       this._history.events.push({ section_id: section.localId, type: e.type });

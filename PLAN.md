@@ -305,6 +305,45 @@ not a prose description. Enumerate `soundMap` at startup. Prevention beats the r
 
 ---
 
+## 5b. Arrangement — the arc across sections
+
+**Added 2026-08-31.** Everything else in this project operates inside one 32-bar section, and no
+amount of within-section polish produces the thing the genre runs on: a drop only lands because
+the sections before it held back. Every section arrived at full energy, so nothing ever built or
+released.
+
+`src/arrangement/plan.js` defines six roles — `intro`, `build`, `drop`, `sustain`, `breakdown`,
+`outro` — each with an energy value and a concrete kick treatment. A plan is an array of role
+names covering the next 8 sections; the loop renders section N under `plan[N]`.
+
+**Division of labour, and it matters.** The plan owns the ARC: what role each section plays. The
+GA still owns the SOUND: which genome gets rendered. If the planner started choosing genomes the
+evolutionary machinery would become decorative. It constrains how a genome is voiced, never which
+one is picked.
+
+**The planner runs on a larger model, and that is not a violation of §5.** `PLANNER_MODEL` is
+`claude-opus-5`. This is a different, much rarer call — once per plan (~8 sections) against twice
+per section, so roughly 1/16th the frequency — and it reasons over listening history rather than
+writing pattern code. An A/B during development found that for melody writing, phrase STRUCTURE
+mattered far more than model size; arc planning is the opposite, a genuine judgement problem.
+Measured at ~$0.012 per plan, about $0.0015/section amortised. §5's "never substitute a different
+model" still binds the section renderer, which remains Haiku 4.5.
+
+**It is never on the critical path.** The loop is seeded with a deterministic arc
+(`DEFAULT_ARC`) and refreshes ahead of time, fire-and-forget. A planner that is absent, slow,
+rejecting, or returns junk is invisible: there is always a valid role. Anything malformed is
+rejected wholesale rather than repaired — including an arc with no dynamic range, which is the
+specific way a model satisfies "plan 8 sections" while defeating the point.
+
+**Roles are recorded on every section row.** A skipped breakdown may be a vote against the genome
+OR against the plan putting a breakdown there — the same "technical failure masquerading as an
+aesthetic judgment" hazard §3 depends on avoiding, one level up. Fitness cannot currently tell
+them apart, but the data to do so is being captured from the start; retrofitting it would mean
+discarding history.
+
+`intro` and `outro` skip the MELODY call entirely — they are defined by the hook's absence, and
+its absence is what makes its arrival in the next section land.
+
 ## 6. Phases
 
 **Status as of 2026-08-28: Phases 0-4 complete. Phase 5 (Bruce listening + tuning) is all that remains.**

@@ -36,6 +36,7 @@
 // is allowed, even expected, to differ between call A and call B.
 
 import { GENES } from '../genome/schema.js';
+import { roleSpec } from '../arrangement/plan.js';
 import { FALLBACK_TEMPLATES } from '../audio/fallback.js';
 import { SEED_GENOMES } from '../genome/seeds.js';
 
@@ -107,6 +108,30 @@ function describeGenes() {
     'At most ONE slow movement element for the whole section (see MOVEMENT below) — the default,',
     'best choice is a slow filter sweep on the chord layer.',
     '',
+    '### Section-role contract',
+    '',
+    'Every section is rendered with a ROLE, given in the request below the cached material. A',
+    'section is one moment in a longer arc, not a self-contained track: a drop only lands because',
+    'the sections before it held back. Honour the role even when it means writing something less',
+    'immediately impressive than you could — a breakdown that refuses to drop the kick destroys',
+    'the drop that follows it.',
+    '',
+    '  - `intro`     — establish the groove. Four-on-the-floor, but reserved: filter closed-ish,',
+    '                  no lead (the MELODY call is skipped for this role), nothing showy.',
+    '  - `build`     — rising. The filter should OPEN across the section (a slow `.lpf()` sweep',
+    '                  upward is the whole point here) and percussion thickens toward the end.',
+    '  - `drop`      — the payoff. Full energy, everything in, lead at its most present. Do not',
+    '                  hold anything back; this is the section the arc has been paying for.',
+    '  - `sustain`   — hold the peak. Keep the energy of a drop without introducing anything new.',
+    '  - `breakdown` — **NO KICK AT ALL.** Drop it entirely. Pads and lead exposed, more space',
+    '                  (`.room`/`.delay` toward the top of their allowed range). This is the',
+    '                  section that makes the next drop work; it must genuinely feel like a',
+    '                  release of tension, not a slightly quieter version of the same thing.',
+    '  - `outro`     — thin out. Half-time kick, drop the lead, clear the way.',
+    '',
+    'The role changes HOW the genome is voiced. It never overrides the genome itself — `bpm`,',
+    '`leadSound`, `harmonicMood` and the rest still say what this section is made of.',
+    '',
     '### MELODY contract',
     '',
     'You will be given the completed foundation\'s pattern code plus the chord tones it uses.',
@@ -124,13 +149,19 @@ function describeGenes() {
     'you would be arranging it twice and the hook would barely appear. Short rests WITHIN the',
     'phrase, to make it breathe, are still exactly what you want.',
     '',
-    'RULE — **the beat is sacred, and it applies PER STYLE, with exactly one exception**',
-    '(FOUNDATION only). This is trance/EDM: **four-on-the-floor, literally** — a kick on EVERY',
-    'beat, all four of them, every bar. This is the single most important rhythmic property of',
-    'the genre and it is NOT a style-dependent stylistic choice: `uplifting`, `progressive`,',
-    '`psy`, `tech-trance`, `anthem`, `deep`, and `hard-dance` ALL require the literal',
-    'four-on-the-floor pattern below, no exceptions. `dreamy` is the ONE exception — it is the',
-    'chill/ambient-trance end of the spectrum and may use a sparser, half-time kick instead.',
+    'RULE — **the beat is sacred** (FOUNDATION only). This is trance/EDM: **four-on-the-floor,',
+    'literally** — a kick on EVERY beat, all four of them, every bar. This is the single most',
+    'important rhythmic property of the genre and it is NOT a stylistic choice: `uplifting`,',
+    '`progressive`, `psy`, `tech-trance`, `anthem`, `deep`, and `hard-dance` ALL require the',
+    'literal four-on-the-floor pattern below.',
+    '',
+    'There are exactly TWO ways out of it, and neither is yours to choose freely:',
+    '  1. `style: "dreamy"` — the chill/ambient-trance end of the spectrum, which may use a',
+    '     sparser half-time kick instead.',
+    '  2. **The SECTION ROLE says so** (see the section-role contract below). A `breakdown` has NO',
+    '     kick at all and an `outro` is half-time. Those are arrangement instructions handed to',
+    '     you, not judgement calls — when the role names a kick treatment, it wins outright.',
+    'Absent one of those two, write the literal four-on-the-floor.',
     '',
     '  CORRECT for every style except `dreamy` (this is what you must write):',
     '    `s("bd*4")`   (equivalently `s("bd bd bd bd")` — a kick on all four beats)',
@@ -431,6 +462,24 @@ function canonicalGenomeJSON(genome) {
  * @param {string} [failure.reason] - validate.js rejection reason (stage1)
  * @param {string[]} [failure.missing] - unresolvable sample names (stage2)
  */
+export function describeRole(role) {
+  if (!role) return [];
+  const spec = roleSpec(role);
+  const kickText = {
+    'four-on-floor': 'literal four-on-the-floor, a kick on every beat',
+    'half-time': 'half-time kick (sparser — this role overrides the beat-is-sacred rule)',
+    none: 'NO KICK AT ALL — drop it entirely (this role overrides the beat-is-sacred rule)',
+  }[spec.kick];
+  return [
+    '',
+    `Section role: **${role}** — ${spec.summary}.`,
+    `  - Kick: ${kickText}.`,
+    `  - Energy: ${spec.energy} of 1.0.`,
+    'Honour this over any instinct to make the section impressive on its own; see the ' +
+      'section-role contract above.',
+  ];
+}
+
 export function describeRetryFeedback(failure) {
   if (!failure) return '';
   if (failure.stage === 'structure') {
@@ -521,6 +570,7 @@ export function buildFoundationUserMessage({
   previousGenome = null,
   previousCode = null,
   barCount = 32,
+  role = null,
   retryFeedback = null,
 }) {
   if (!genome || typeof genome !== 'object') {
@@ -533,6 +583,7 @@ export function buildFoundationUserMessage({
     '',
     `Target genome: ${canonicalGenomeJSON(genome)}`,
   ];
+  lines.push(...describeRole(role));
   if (previousGenome && previousCode) {
     lines.push(
       '',
@@ -575,6 +626,7 @@ export function buildMelodyUserMessage({
   genome,
   foundationCode,
   barCount = 32,
+  role = null,
   retryFeedback = null,
 }) {
   if (!genome || typeof genome !== 'object') {
@@ -593,6 +645,7 @@ export function buildMelodyUserMessage({
       'respond with only the melody line.',
     '',
     `Target genome: ${canonicalGenomeJSON(genome)}`,
+    ...describeRole(role),
     '',
     `Chord tones already in use by the foundation's chord layer (semitone offsets): ${tonesText}. ` +
       'Write your melody in the same key and avoid ugly clashes against these, or resolve into ' +

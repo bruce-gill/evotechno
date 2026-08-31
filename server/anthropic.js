@@ -34,6 +34,8 @@ import { renderFallback } from '../src/audio/fallback.js';
 import { sanitizePattern } from '../src/audio/sanitize.js';
 import { checkMelody, checkChordProgressionMoves } from '../src/audio/structure.js';
 import { arrangeSection } from '../src/audio/arrange.js';
+import { buildPlannerMessages, parsePlannerResponse } from '../src/llm/planner.js';
+import { deterministicArc, validatePlan, roleSpec } from '../src/arrangement/plan.js';
 import { buildFoundationUserMessage, buildMelodyUserMessage } from '../src/llm/prompt.js';
 
 // Never substitute a different model — PLAN.md §5 chose this deliberately for cost
@@ -44,6 +46,16 @@ import { buildFoundationUserMessage, buildMelodyUserMessage } from '../src/llm/p
 // second call is small: mostly its own (short) output tokens plus a cheap cache-read charge for
 // re-presenting the prefix. Never substitute a different model for either call.
 export const MODEL = 'claude-haiku-4-5';
+
+// The ARRANGEMENT PLANNER runs on a larger model, and this is NOT a substitution of the rule
+// above -- it is a different, much rarer call. The renderer runs twice per section; the planner
+// runs once per plan (~8 sections), so it is roughly 1/16th the frequency. It also reasons over
+// listening history rather than writing pattern code, which is the kind of task where
+// capability actually pays: an A/B on melody writing found phrase STRUCTURE mattered far more
+// than model size, but arc planning is genuinely a judgement problem. Amortised, it adds about
+// $0.002/section. See PLAN.md §5.
+export const PLANNER_MODEL = 'claude-opus-5';
+export const PLANNER_MAX_TOKENS = 400;
 export const MAX_TOKENS = 1200;
 export const TEMPERATURE = 1.0;
 
@@ -51,19 +63,33 @@ export const TEMPERATURE = 1.0;
 // read/write are expressed as multiples of the base input price per Anthropic's documented
 // caching economics (~0.1x for reads, ~1.25x for writes) — used only for the cost meter's
 // estimate, not for billing.
-const PRICE_PER_MTOK = {
-  input: 1.0,
-  output: 5.0,
-  cacheWrite: 1.25,
-  cacheRead: 0.1,
+// $/million tokens, per model. Cache writes are 1.25x that model's input rate and cache reads
+// 0.1x, which is why they are derived rather than typed out. Keyed by the exact model id so a
+// mis-typed id is a missing key (and throws below) rather than a silently wrong bill.
+const BASE_PRICE_PER_MTOK = {
+  'claude-haiku-4-5': { input: 1.0, output: 5.0 },
+  'claude-opus-5': { input: 5.0, output: 25.0 },
 };
+
+function pricesFor(model) {
+  const base = BASE_PRICE_PER_MTOK[model];
+  if (!base) throw new Error(`no pricing recorded for model "${model}"`);
+  return { ...base, cacheWrite: base.input * 1.25, cacheRead: base.input * 0.1 };
+}
 
 /**
  * Estimate the dollar cost of one API call from its usage block.
+ *
+ * Defaults to the section renderer's model, so every existing call site keeps its meaning; the
+ * planner passes its own (see PLANNER_MODEL), which is 5x the input rate and would otherwise be
+ * under-reported by a factor of five.
+ *
  * @param {{input_tokens?: number, output_tokens?: number, cache_creation_input_tokens?: number, cache_read_input_tokens?: number}} usage
+ * @param {{model?: string}} [opts]
  * @returns {number}
  */
-export function estimateCost(usage) {
+export function estimateCost(usage, { model = MODEL } = {}) {
+  const PRICE_PER_MTOK = pricesFor(model);
   const {
     input_tokens = 0,
     output_tokens = 0,
@@ -128,6 +154,35 @@ export async function callHaiku({ client, systemPrefix, userMessage }) {
       cache_read_input_tokens: usage.cache_read_input_tokens ?? 0,
     },
   };
+}
+
+/**
+ * The planner's network call. Deliberately unlike `callHaiku`: a larger model, no cached prefix
+ * (nothing here is reused across calls), and adaptive thinking, because unlike pattern-writing
+ * this IS a reasoning task -- it weighs listening history against arc shape.
+ *
+ * @param {object} args
+ * @param {Anthropic} args.client
+ * @param {string} args.model
+ * @param {number} args.maxTokens
+ * @param {string} args.system
+ * @param {string} args.userMessage
+ * @returns {Promise<{text: string, usage: object}>}
+ */
+export async function callPlannerModel({ client, model, maxTokens, system, userMessage }) {
+  const response = await client.messages.create({
+    model,
+    max_tokens: maxTokens,
+    thinking: { type: 'adaptive' },
+    system,
+    messages: [{ role: 'user', content: userMessage }],
+  });
+  const text = response.content
+    .filter((block) => block.type === 'text')
+    .map((block) => block.text)
+    .join('')
+    .trim();
+  return { text, usage: response.usage };
 }
 
 /**
@@ -291,6 +346,7 @@ export async function renderSection({
   previousGenome = null,
   previousCode = null,
   barCount = 32,
+  role = null,
   systemPrefix,
   callModel,
   memoLookup = () => null,
@@ -306,7 +362,14 @@ export async function renderSection({
     callModel,
     cycles,
     buildUserMessage: (retryFeedback) =>
-      buildFoundationUserMessage({ genome, previousGenome, previousCode, barCount, retryFeedback }),
+      buildFoundationUserMessage({
+        genome,
+        previousGenome,
+        previousCode,
+        barCount,
+        role,
+        retryFeedback,
+      }),
     structureCheck: checkChordProgressionMoves,
   });
 
@@ -314,7 +377,9 @@ export async function renderSection({
     // FOUNDATION itself failed both attempts -> skip MELODY entirely and fall back, exactly like
     // the original single-call ladder: memoised code for this genome hash, else the style
     // template. Never let the deadline pass with nothing queued.
-    const hash = hashGenome(genome);
+    // Role-scoped: the same genome voiced as a breakdown and as a drop are different music,
+    // so a memo keyed on the genome alone would hand back the wrong one.
+    const hash = role ? `${hashGenome(genome)}:${role}` : hashGenome(genome);
     const memoCode = memoLookup(hash);
     if (memoCode) {
       return {
@@ -339,13 +404,30 @@ export async function renderSection({
 
   // ---- Call B: MELODY ----
   const foundationCode = foundation.validatedCode;
+
+  // Some roles have no lead at all: an `intro` establishing the groove and an `outro` clearing
+  // the way are defined by the hook's ABSENCE (src/arrangement/plan.js), and the section-role
+  // contract in the prompt tells the model this call is skipped for them. Skipping it is what
+  // makes that true -- and it is what makes the lead's arrival in the next section land. Also
+  // saves a call on roughly a quarter of all sections.
+  if (role && roleSpec(role).lead === false) {
+    return {
+      code: foundationCode,
+      source: 'llm',
+      retried: foundation.retried,
+      melodyDropped: false,
+      attempts: foundation.attempts,
+      lastFailure: null,
+    };
+  }
+
   const melody = await runCallWithRetry({
     callLabel: 'melody',
     systemPrefix,
     callModel,
     cycles,
     buildUserMessage: (retryFeedback) =>
-      buildMelodyUserMessage({ genome, foundationCode, barCount, retryFeedback }),
+      buildMelodyUserMessage({ genome, foundationCode, barCount, role, retryFeedback }),
     codeToValidate: (melodyCode) => combineFoundationAndMelody(foundationCode, melodyCode, barCount),
     structureCheck: checkMelody,
   });
@@ -374,4 +456,58 @@ export async function renderSection({
     melodyDropped: false,
     attempts,
   };
+}
+
+
+/**
+ * Plan the arrangement arc for the next `length` sections.
+ *
+ * Runs on PLANNER_MODEL (larger than the renderer -- see its declaration for why that is not a
+ * violation of PLAN.md §5's "never substitute a different model"). It has no cached prefix and no
+ * retry: a failed or malformed plan silently becomes the deterministic arc, which is always
+ * musically valid, so there is no failure mode worth spending a second call on.
+ *
+ * @param {object} args
+ * @param {number} [args.length]
+ * @param {Array<{role?: string, genome: object, fitness: number}>} [args.recent]
+ * @param {number} [args.startIndex]
+ * @param {(req: {model: string, maxTokens: number, system: string, userMessage: string}) => Promise<{text: string, usage: object}>} args.callPlanner
+ * @returns {Promise<{plan: string[], source: 'llm'|'default', usage: object|null, reason?: string}>}
+ */
+export async function planArc({ length = 8, recent = [], startIndex = 0, callPlanner }) {
+  const fallback = () => deterministicArc(length, startIndex);
+  if (typeof callPlanner !== 'function') {
+    return { plan: fallback(), source: 'default', usage: null, reason: 'no planner configured' };
+  }
+
+  const { system, user } = buildPlannerMessages({ length, recent, startIndex });
+  let text;
+  let usage = null;
+  try {
+    const res = await callPlanner({
+      model: PLANNER_MODEL,
+      maxTokens: PLANNER_MAX_TOKENS,
+      system,
+      userMessage: user,
+    });
+    text = res.text;
+    usage = res.usage ?? null;
+  } catch (err) {
+    console.warn('[planner] call failed, using the deterministic arc: %s', err?.message ?? err);
+    return { plan: fallback(), source: 'default', usage: null, reason: String(err?.message ?? err) };
+  }
+
+  const parsed = parsePlannerResponse(text);
+  if (!parsed.ok) {
+    console.warn('[planner] unparseable response, using the deterministic arc: %s', parsed.reason);
+    return { plan: fallback(), source: 'default', usage, reason: parsed.reason };
+  }
+
+  const checked = validatePlan(parsed.plan, { length });
+  if (!checked.ok) {
+    console.warn('[planner] rejected plan, using the deterministic arc: %s', checked.reason);
+    return { plan: fallback(), source: 'default', usage, reason: checked.reason };
+  }
+
+  return { plan: checked.plan, source: 'llm', usage };
 }
